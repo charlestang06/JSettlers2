@@ -400,24 +400,18 @@ function resource(index, count, compact = false) {
 function canAddFromHand(index) {
   if (state.phase !== 'play' && dialog !== 'trade') return false;
   if (dialog !== 'trade') return state.hand[index] > 0;
-  if (draft.mode === 'bank') return state.hand[index] >= state.rates[index];
   return !draft.get[index] && state.hand[index] > draft.give[index];
 }
 
 function addFromHand(index) {
   if (!canAddFromHand(index)) return;
   if (dialog !== 'trade') openDialog('trade', null, false);
-  if (draft.mode === 'bank') {
-    draft.bankGive = index;
-    if (draft.bankGet === index) draft.bankGet = -1;
-  } else {
-    draft.give[index]++;
-  }
+  draft.give[index]++;
   renderOffers(true);
 }
 
 function renderHand() {
-  const selection = dialog === 'trade' ? [draft.mode, draft.give, draft.get] : null;
+  const selection = dialog === 'trade' ? [draft.give, draft.get] : null;
   rebuild('hand', [state.hand, state.cards, state.phase, selection], () => {
     const cards = state.hand.map((count, index) => {
       const choose = focusKey(button('', 'hand-card-button', () => addFromHand(index)), 'hand-' + index);
@@ -425,7 +419,7 @@ function renderHand() {
       choose.setAttribute('aria-disabled', String(!active));
       choose.tabIndex = active ? 0 : -1;
       const label = RESOURCE[index] + ': ' + count + ' in hand';
-      const adding = dialog === 'trade' && draft.mode === 'bank' ? 'Use for bank trade' : 'Add one to trade';
+      const adding = 'Add one to trade';
       choose.setAttribute('aria-label', active ? label + '. ' + adding : label);
       choose.title = active ? adding : label;
       choose.append(resource(index, count));
@@ -622,14 +616,11 @@ function openDialog(type, offer, moveFocus = true) {
   dialog = type;
   draft = {};
   if (type === 'trade') {
-    draft.mode = 'players';
     draft.give = offer ? offer.get.map((count, i) => Math.min(count, state.hand[i])) : blanks();
     draft.get = offer ? offer.give.slice() : blanks();
     draft.to = offer ? 1 << offer.from : state.players.filter(p => p.seat !== state.seat)
       .reduce((mask, p) => mask | (1 << p.seat), 0);
     draft.canBank = state?.phase === 'play';
-    draft.bankGive = -1;
-    draft.bankGet = -1;
   } else if (type === 'discard' || type === 'plenty') {
     draft.counts = blanks();
   }
@@ -671,20 +662,12 @@ function renderDialog(restoreFocus) {
 }
 
 function tradeDialog(heading, hide) {
-  const tabs = element('div', 'trade-tabs trade-mode');
-  for (const [mode, title] of [['players', 'Players'], ['bank', 'Bank & ports']]) {
-    const active = draft.mode === mode;
-    const tab = focusKey(button(title, 'secondary', () => { draft.mode = mode; renderDialog(true); }, !draft.canBank && mode === 'bank'), mode);
-    tab.setAttribute('aria-pressed', String(active));
-    tabs.append(tab);
-  }
-  heading.append(tabs);
+  heading.append(element('strong', 'trade-mode', 'Trade'));
   if (state.offers.length) heading.append(button('Offers', 'inline-close', () => {
     hiddenOfferKey = '';
     closeDialog();
   }));
   heading.append(hide);
-  if (draft.mode === 'bank') return group(heading, bankDialog());
 
   const give = tradePicker('You give', draft.give, state.hand.map((count, i) => draft.get[i] ? 0 : count), 'give');
   const get = tradePicker('You get', draft.get, state.hand.map((_, i) => draft.give[i] ? 0 : 20), 'get');
@@ -707,11 +690,21 @@ function tradeDialog(heading, hide) {
     partners.append(label);
   }
   const ready = sum(draft.give) > 0 && sum(draft.get) > 0 && draft.to;
-  const create = button('Make offer', 'primary trade-confirm', async () => {
+  const create = button('Offer', 'primary', async () => {
     if (await act('offer', { give: draft.give.join(','), get: draft.get.join(','), to: draft.to }))
       closeDialog();
   }, !ready);
-  return group(heading, give, get, options, create);
+  const pay = draft.give.findIndex(count => count > 0);
+  const canBank = draft.canBank && pay >= 0 && sum(draft.get) === 1
+    && !draft.get[pay] && sum(draft.give) === state.rates[pay]
+    && draft.give[pay] === state.rates[pay] && state.hand[pay] >= draft.give[pay];
+  const bank = button('Bank', 'secondary', async () => {
+    if (await act('bank', { give: draft.give.join(','), get: draft.get.join(',') })) closeDialog();
+  }, !canBank);
+  bank.title = pay < 0 ? 'Select four matching cards by default' : RESOURCE[pay] + ' trades at ' + state.rates[pay] + ':1';
+  const actions = element('div', 'offer-actions trade-confirm');
+  actions.append(bank, create);
+  return group(heading, give, get, options, actions);
 }
 
 function tradePicker(title, counts, limits, key) {
@@ -758,41 +751,6 @@ function picker(title, counts, limits, prefix, totalLimit = Infinity) {
   }
   field.append(grid);
   return field;
-}
-
-function bankDialog() {
-  const gives = element('fieldset', 'single-picker');
-  const gets = element('fieldset', 'single-picker');
-  gives.append(element('legend', '', 'You give'));
-  gets.append(element('legend', '', 'You receive'));
-  const giveGrid = element('div', 'picker-grid'), getGrid = element('div', 'picker-grid');
-  for (const [index, label] of RESOURCE.entries()) {
-    const give = focusKey(button('', 'bank-option', () => {
-      draft.bankGive = index;
-      if (draft.bankGet === index) draft.bankGet = -1;
-      renderDialog(true);
-    }, state.hand[index] < state.rates[index]), 'bank-give-' + index);
-    give.append(icon(index), element('span', '', label), element('strong', '', state.rates[index] + ':1'));
-    give.setAttribute('aria-pressed', String(draft.bankGive === index));
-    giveGrid.append(give);
-    const get = focusKey(button('', 'bank-option', () => {
-      draft.bankGet = index;
-      renderDialog(true);
-    }, draft.bankGive === index), 'bank-get-' + index);
-    get.append(icon(index), element('span', '', label));
-    get.setAttribute('aria-pressed', String(draft.bankGet === index));
-    getGrid.append(get);
-  }
-  gives.append(giveGrid);
-  gets.append(getGrid);
-  const ready = draft.bankGive >= 0 && draft.bankGet >= 0;
-  const confirm = button('Trade with bank', 'primary trade-confirm', async () => {
-    const give = blanks(), get = blanks();
-    give[draft.bankGive] = state.rates[draft.bankGive];
-    get[draft.bankGet] = 1;
-    if (await act('bank', { give: give.join(','), get: get.join(',') })) closeDialog();
-  }, !ready);
-  return group(gives, gets, confirm);
 }
 
 function resourceDialog(type) {
