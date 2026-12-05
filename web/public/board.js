@@ -255,7 +255,13 @@ function port(ctx, type, a, b, tile) {
   circle(ctx, x, y + 2, 16, '#123b418c');
   circle(ctx, x, y, 16, '#e8dcc7', '#55746d', 1.6);
   if (type > 0) symbol(ctx, PORT_RESOURCE[type], x, y - 4.3, 15, RESOURCE_COLORS[PORT_RESOURCE[type]]);
-  else line(ctx, [[x - 5, y - 4], [x + 4, y - 4], [x + 1, y - 7]], '#635c4c', 1.4);
+  else {
+    ctx.fillStyle = '#3d3b2e';
+    ctx.font = '800 14px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('?', x, y - 4.3);
+  }
   ctx.fillStyle = '#3d3b2e';
   ctx.font = '800 10px system-ui, sans-serif';
   ctx.textAlign = 'center';
