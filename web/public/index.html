@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#164c4e">
+  <title>JSettlers Web</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="header">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"></span><span>JSettlers</span></div>
+    <div id="game-meta" class="game-meta" hidden><span id="round-label"></span><span id="room-label"></span></div>
+    <div class="header-actions">
+      <button id="help" class="quiet" type="button">How to play</button>
+      <button id="costs" class="quiet" type="button" hidden>Build costs</button>
+      <button id="leave" class="quiet" type="button" hidden>Leave game</button>
+    </div>
+  </header>
+
+  <main id="landing" class="landing">
+    <section class="landing-intro" aria-labelledby="start-title">
+      <div class="entry">
+        <h1 id="start-title">Take a seat<br>at the island.</h1>
+        <p class="intro-copy">Build, trade, and race to 10 victory points on a classic four-seat board.</p>
+        <form id="entry-form">
+          <label for="player-name">Your name</label>
+          <input id="player-name" name="name" required maxlength="18" autocomplete="nickname" placeholder="Enter a name">
+          <button type="submit" name="mode" value="practice" class="primary start-button">
+            Play vs bots <span class="arrow" aria-hidden="true"></span>
+          </button>
+          <p id="bot-label" class="bot-label" hidden></p>
+          <div class="friend-actions">
+            <button type="submit" name="mode" value="friends" class="secondary">Create room</button>
+            <button id="show-join" type="button" class="secondary" aria-expanded="false" aria-controls="join-form">Join room</button>
+          </div>
+          <div id="join-form" class="join-form" hidden>
+            <label for="room-code">Room code</label>
+            <input id="room-code" name="code" maxlength="6" autocomplete="off" spellcheck="false" placeholder="6-character code">
+            <button type="submit" name="mode" value="join" class="primary">Join game</button>
+          </div>
+          <p id="entry-error" class="entry-error" role="status"></p>
+        </form>
+      </div>
+    </section>
+    <div class="landing-water" aria-hidden="true"><canvas id="preview" width="800" height="650"></canvas></div>
+  </main>
+
+  <main id="game" class="game" hidden>
+    <section class="play-area" aria-label="Game board and controls">
+      <div class="stage">
+        <div class="board-status">
+          <div id="connection-status" class="connection-status" role="status" hidden></div>
+        </div>
+        <div id="board-frame" class="board-frame">
+          <canvas id="board" width="800" height="650" aria-label="Island board with terrain, ports, and player pieces"></canvas>
+          <div id="board-targets" aria-label="Available board locations"></div>
+        </div>
+        <div id="lobby-card" class="lobby-card" hidden></div>
+        <section id="trades" class="trade-notices" aria-label="Trade" hidden></section>
+        <div class="last-roll" title="Most recent dice total"><span class="mini-die" aria-hidden="true"></span><div><span class="sr-only">Last roll</span><strong id="last-roll">—</strong></div></div>
+      </div>
+      <div class="turn-strip">
+        <div id="turn-prompt" class="turn-prompt" aria-live="polite"></div>
+        <div id="turn-actions" class="turn-actions"></div>
+      </div>
+      <div class="dock">
+        <section class="hand-section" aria-labelledby="hand-title">
+          <h2 id="hand-title" class="sr-only">Your hand</h2>
+          <div id="hand" class="hand"></div>
+        </section>
+        <section class="build-section" aria-labelledby="build-title">
+          <h2 id="build-title" class="sr-only">Actions</h2>
+          <div id="build" class="build"></div>
+        </section>
+      </div>
+    </section>
+    <aside class="sidebar" aria-label="Players and game activity">
+      <section class="table">
+        <h2 class="sr-only">Players</h2>
+        <div id="players" class="players"></div>
+        <div id="deck" class="deck"></div>
+      </section>
+      <section class="activity">
+        <div class="activity-tabs" aria-label="Game feed">
+          <button id="activity-tab" type="button" aria-pressed="true">Activity</button>
+          <button id="chat-tab" type="button" aria-pressed="false">Chat</button>
+        </div>
+        <ol id="activity-feed" class="feed" aria-label="Recent activity"></ol>
+        <form id="chat-form" class="chat-form" hidden>
+          <input id="chat-input" name="text" aria-label="Chat message" maxlength="240" autocomplete="off" placeholder="Write a message">
+          <button type="submit" class="secondary">Send</button>
+        </form>
+      </section>
+    </aside>
+  </main>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+  <dialog id="sheet" class="sheet">
+    <div class="sheet-header">
+      <h2 id="sheet-title"></h2>
+      <button id="close-sheet" type="button" class="secondary">Close</button>
+    </div>
+    <div id="sheet-content"></div>
+  </dialog>
+</body>
+</html>

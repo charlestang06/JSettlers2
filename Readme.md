@@ -2,6 +2,19 @@
 
 A desktop client-server version of Settlers of Catan
 
+## Play in your browser
+
+This fork adds **JSettlers Web** for classic four-seat games with friends or
+bots. Open a terminal in this checkout with JDK 11 or newer and run:
+
+```sh
+./web/play.sh
+```
+
+The launcher serves the game at http://127.0.0.1:8765/. The JSettlers 2.6.10
+engine runs the game and accepts the standard JSettlers robot plugins.
+[Web client and bot plugin documentation](web/README.md)
+
 
 ## Introduction
 
