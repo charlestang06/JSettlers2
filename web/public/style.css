@@ -722,3 +722,10 @@ body:has(#game:not([hidden])) .quiet { padding-block: 5px; }
   background: color-mix(in srgb, var(--recipient-color) 20%, var(--sand));
 }
 .trade-notices .partner input { margin: 0; }
+
+.dice-stats { overflow: auto; flex: 1; font-size: .76rem; }
+.dice-stats table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.dice-stats caption { text-align: left; padding: 5px 9px; color: var(--muted); }
+.dice-stats th, .dice-stats td { text-align: right; padding: 3px 9px; border-bottom: 1px solid var(--line); }
+.dice-stats th:first-child { text-align: left; }
+.activity-tabs button { min-width: 0; }

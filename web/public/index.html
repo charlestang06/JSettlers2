@@ -86,8 +86,10 @@
       <section class="activity">
         <div class="activity-tabs" aria-label="Game feed">
           <button id="activity-tab" type="button" aria-pressed="true">Activity</button>
+          <button id="dice-tab" type="button" aria-pressed="false">Dice stats</button>
           <button id="chat-tab" type="button" aria-pressed="false">Chat</button>
         </div>
+        <div id="dice-stats" class="dice-stats" hidden></div>
         <ol id="activity-feed" class="feed" aria-label="Recent activity"></ol>
         <form id="chat-form" class="chat-form" hidden>
           <input id="chat-input" name="text" aria-label="Chat message" maxlength="240" autocomplete="off" placeholder="Write a message">

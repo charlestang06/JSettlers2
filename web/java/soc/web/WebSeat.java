@@ -31,6 +31,7 @@ final class WebSeat extends SOCDisplaylessPlayerClient implements AutoCloseable 
     private final ArrayDeque<Map<String, Object>> activity = new ArrayDeque<>();
     private final int[] rejectedAt = new int[4];
     private final int[] offerVersions = new int[4];
+    private final int[] rolls = new int[13];
     private int messageId, offerSequence, discard, lastRoll;
     private int[] scores;
     private boolean[] victims;
@@ -100,6 +101,7 @@ final class WebSeat extends SOCDisplaylessPlayerClient implements AutoCloseable 
                 int dice = ((SOCDiceResult) message).getResult();
                 if (dice > 0) {
                     lastRoll = dice;
+                    rolls[dice]++;
                     log("dice", playerName(getGame(room).getCurrentPlayerNumber()), "rolled " + lastRoll);
                 }
                 break;
@@ -221,7 +223,7 @@ final class WebSeat extends SOCDisplaylessPlayerClient implements AutoCloseable 
                 "targets", targets, "offers", offers, "discard", discard, "victims", victims,
                 "board", board == null ? null : board.geometry(),
                 "robber", game.getBoard().getRobberHex(), "pieces", BoardView.pieces(game),
-                "activity", new ArrayList<>(activity), "error", error, "errorId", errorId);
+                "rollCounts", rolls.clone(), "activity", new ArrayList<>(activity), "error", error, "errorId", errorId);
     }
 
     private Map<String, Object> offerView(SOCGame game, SOCPlayer me, SOCTradeOffer offer) {

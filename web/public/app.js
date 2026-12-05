@@ -499,7 +499,39 @@ function renderPlayers() {
     : group(icon('bank', '#5d6b4d', 18), element('span', '', 'Development deck'), element('strong', '', String(state.deck))));
 }
 
+function renderDiceStats() {
+  $('dice-stats').hidden = feedMode !== 'dice';
+  $('activity-feed').hidden = feedMode === 'dice';
+  $('dice-tab').setAttribute('aria-pressed', String(feedMode === 'dice'));
+  if (feedMode !== 'dice') return;
+  const counts = state.rollCounts ?? state.activity.reduce((totals, event) => {
+    if (event.kind === 'dice') totals[Number(event.text.slice(7))]++;
+    return totals;
+  }, Array(13).fill(0));
+  rebuild('dice-stats', counts, () => {
+    const table = element('table');
+    table.append(element('caption', '', sum(counts) + ' rolls' + (state.rollCounts ? '' : ' in recent activity')));
+    const header = table.createTHead().insertRow();
+    for (const name of ['Dice total', 'Count', 'Share']) {
+      const cell = element('th', '', name);
+      cell.scope = 'col';
+      header.append(cell);
+    }
+    const rows = table.createTBody();
+    for (let total = 2; total <= 12; total++) {
+      const row = rows.insertRow();
+      const label = element('th', '', String(total));
+      label.scope = 'row';
+      row.append(label);
+      row.insertCell().textContent = counts[total];
+      row.insertCell().textContent = sum(counts) ? (100 * counts[total] / sum(counts)).toFixed(1) + '%' : '—';
+    }
+    return table;
+  });
+}
+
 function renderFeed() {
+  renderDiceStats();
   const entries = state.activity.filter(event => feedMode === 'chat' ? event.kind === 'chat'
     : event.kind !== 'chat' && !/^(Fetching a robot player|Randomly picking|It's .* turn to build)/.test(event.text));
   const feed = $('activity-feed');
@@ -823,6 +855,7 @@ $('close-sheet').addEventListener('click', closeDialog);
 $('sheet').addEventListener('close', () => { if (!$('sheet').open) dialog = null; });
 $('sheet').setAttribute('aria-labelledby', 'sheet-title');
 $('activity-tab').addEventListener('click', () => { feedMode = 'activity'; renderFeed(); });
+$('dice-tab').addEventListener('click', () => { feedMode = 'dice'; renderFeed(); });
 $('chat-tab').addEventListener('click', () => { feedMode = 'chat'; renderFeed(); });
 $('chat-form').addEventListener('submit', async event => {
   event.preventDefault();
