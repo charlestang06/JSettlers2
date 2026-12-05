@@ -509,24 +509,30 @@ function renderDiceStats() {
     return totals;
   }, Array(13).fill(0));
   rebuild('dice-stats', counts, () => {
-    const table = element('table');
-    table.append(element('caption', '', sum(counts) + ' rolls' + (state.rollCounts ? '' : ' in recent activity')));
-    const header = table.createTHead().insertRow();
-    for (const name of ['Dice total', 'Count', 'Share']) {
-      const cell = element('th', '', name);
-      cell.scope = 'col';
-      header.append(cell);
-    }
-    const rows = table.createTBody();
+    const chart = element('figure', 'dice-histogram');
+    const rolls = sum(counts);
+    chart.append(element('figcaption', '', rolls + (rolls === 1 ? ' roll' : ' rolls')
+      + (state.rollCounts ? '' : ' in recent activity')));
+    const bars = element('ol', 'dice-bars');
+    bars.setAttribute('aria-label', 'Roll frequency by dice total');
+    const peak = Math.max(1, ...counts.slice(2, 13));
     for (let total = 2; total <= 12; total++) {
-      const row = rows.insertRow();
-      const label = element('th', '', String(total));
-      label.scope = 'row';
-      row.append(label);
-      row.insertCell().textContent = counts[total];
-      row.insertCell().textContent = sum(counts) ? (100 * counts[total] / sum(counts)).toFixed(1) + '%' : '—';
+      const count = counts[total];
+      const column = element('li', 'dice-column' + (total === 7 ? ' dice-seven' : ''));
+      column.setAttribute('aria-label', total + ': ' + count + (count === 1 ? ' roll' : ' rolls'));
+      const plot = element('div', 'dice-plot');
+      plot.setAttribute('aria-hidden', 'true');
+      const bar = element('span', 'dice-bar');
+      bar.style.setProperty('--frequency', (100 * count / peak) + '%');
+      if (count) bar.append(element('span', 'dice-count', String(count)));
+      plot.append(bar);
+      const label = element('span', 'dice-total', String(total));
+      label.setAttribute('aria-hidden', 'true');
+      column.append(plot, label);
+      bars.append(column);
     }
-    return table;
+    chart.append(bars);
+    return chart;
   });
 }
 

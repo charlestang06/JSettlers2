@@ -724,8 +724,21 @@ body:has(#game:not([hidden])) .quiet { padding-block: 5px; }
 .trade-notices .partner input { margin: 0; }
 
 .dice-stats { overflow: auto; flex: 1; font-size: .76rem; }
-.dice-stats table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-.dice-stats caption { text-align: left; padding: 5px 9px; color: var(--muted); }
-.dice-stats th, .dice-stats td { text-align: right; padding: 3px 9px; border-bottom: 1px solid var(--line); }
-.dice-stats th:first-child { text-align: left; }
+.dice-histogram { margin: 0; padding: 8px; }
+.dice-histogram figcaption { color: var(--muted); margin-bottom: 6px; }
+.dice-bars {
+  display: grid;
+  grid-template-columns: repeat(11, minmax(0, 1fr));
+  gap: 3px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-variant-numeric: tabular-nums;
+}
+.dice-column { min-width: 0; text-align: center; font-size: .68rem; }
+.dice-plot { height: 104px; display: flex; align-items: end; border-bottom: 1px solid var(--line); padding-top: 14px; }
+.dice-bar { width: 100%; height: var(--frequency); position: relative; background: #456853; border-radius: 3px 3px 0 0; }
+.dice-seven .dice-bar { background: var(--clay); }
+.dice-count { position: absolute; bottom: 100%; left: 50%; translate: -50%; }
+.dice-total { display: block; margin-top: 3px; }
 .activity-tabs button { min-width: 0; }
