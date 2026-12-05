@@ -263,8 +263,32 @@ function port(ctx, type, a, b, tile) {
   ctx.fillText(type === 0 ? '3:1' : '2:1', x, y + 7.5);
 }
 
+// Normalize boards from the first preview so existing games can resume after a reload.
+export function normalizeGeometry(geometry) {
+  const nodes = new Map(geometry.nodes.map(([id, x, y]) => [id, [x, y]]));
+  const valid = geometry.edges.every(([, a, b]) => {
+    const [x, y] = nodes.get(a), [xx, yy] = nodes.get(b);
+    return 3 * (x - xx) ** 2 + (y - yy) ** 2 === 4;
+  });
+  if (valid) return geometry;
+
+  const offsets = [1, 0x12, 0x21, 0x10, -1, -0x10];
+  const corners = [[0, -2], [1, -1], [1, 1], [0, 2], [-1, 1], [-1, -1]];
+  const corrected = new Map();
+  const tiles = geometry.tiles.map(tile => {
+    const a = tile.id >> 4, b = tile.id & 15;
+    const x = (a + b - 14) / 2, y = (a - b) * 3 / 2;
+    offsets.forEach((offset, i) => {
+      corrected.set(tile.id + offset, [tile.id + offset, x + corners[i][0], y + corners[i][1]]);
+    });
+    return { ...tile, x, y };
+  });
+  return { ...geometry, tiles, nodes: [...corrected.values()] };
+}
+
 export class Island {
   constructor(geometry) {
+    geometry = normalizeGeometry(geometry);
     this.geometry = geometry;
     this.nodes = new Map(geometry.nodes.map(([id, x, y]) => [id, point(x, y)]));
     this.edges = new Map(geometry.edges.map(([id, a, b]) => [id, [a, b]]));
