@@ -742,3 +742,32 @@ body:has(#game:not([hidden])) .quiet { padding-block: 5px; }
 .dice-count { position: absolute; bottom: 100%; left: 50%; translate: -50%; }
 .dice-total { display: block; margin-top: 3px; }
 .activity-tabs button { min-width: 0; }
+
+/* Flat board-game surfaces, with the board and player colors carrying the visual weight. */
+:root {
+  --ink: #202b37;
+  --muted: #4d5a61;
+  --sea: #326998;
+  --sand: #e8e3d6;
+  --sand-light: #f2eee4;
+  --clay: #a23932;
+  --line: #26374645;
+  --body: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --display: var(--body);
+}
+.header { background: #233e57; border-color: #1b3146; }
+.brand, h2, .entry h1 { letter-spacing: -.025em; }
+.entry h1 { color: var(--ink); font-size: clamp(2.6rem, 4vw, 4.8rem); }
+.landing-water, .stage { background: var(--sea); box-shadow: none; border-color: #255378; }
+.landing-water::before, .stage::before { display: none; }
+.game { background: #294e70; }
+.turn-strip, .dock, .table, .activity { background: var(--sand); }
+.player { background: var(--sand-light); }
+.player.active-player { background: #e9edcf; }
+.build-action, .secondary { background: #d8e2e9; }
+.build-action:not(:disabled):hover, .build-action[aria-pressed="true"] { background: #c4d9eb; border-color: #487599; }
+.resource-card, .development-card { background-image: none; box-shadow: none; }
+.primary, .trade-notices, .lobby-card, .sheet, .avatar { box-shadow: none; }
+.primary, .secondary, .quiet, .stage, .turn-strip, .dock, .table, .activity, .player, .avatar,
+.resource-card, .development-card, .build-action, .trade-notices, .lobby-card, .last-roll { border-radius: 6px; }
+.turn-prompt span, .player-name small { color: var(--muted); }

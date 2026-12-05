@@ -4,15 +4,15 @@ export const H = 650;
 export const R = 65;
 const HALF_WIDTH = Math.sqrt(3) * R / 2;
 export const RESOURCE = ['Wood', 'Brick', 'Wool', 'Grain', 'Ore'];
-export const RESOURCE_COLORS = ['#486d4b', '#a85237', '#718b43', '#ab762b', '#596d77'];
+export const RESOURCE_COLORS = ['#376638', '#a43f34', '#577731', '#8d631f', '#4f6576'];
 export const SEAT_COLORS = ['#d96545', '#3988bd', '#f2c274', '#9a74ba'];
 const TERRAIN = {1: 'Brick hills', 2: 'Ore mountains', 3: 'Wool pasture', 4: 'Grain fields', 5: 'Wood forest', 6: 'Desert'};
 const PALETTE = {
-  1: ['#d98a58', '#b05f40', '#a24f34', '#edab80'],
-  2: ['#a0aaab', '#64767b', '#536369', '#c8d2ce'],
-  3: ['#a4b475', '#7e9658', '#677d47', '#c1c983'],
-  4: ['#e4bd66', '#b58a3f', '#a67a36', '#f0d58d'],
-  5: ['#819960', '#4d704c', '#365341', '#a1b67b'],
+  1: ['#e78656', '#bf573a', '#a24f34', '#edab80'],
+  2: ['#9babb6', '#687c8e', '#536369', '#c8d2ce'],
+  3: ['#a8bf6c', '#719749', '#677d47', '#c1c983'],
+  4: ['#f1c46b', '#c88f37', '#a67a36', '#f0d58d'],
+  5: ['#73974f', '#3c7041', '#365341', '#a1b67b'],
   6: ['#d8bb85', '#ac8e5f', '#977c51', '#ead3a5'],
 };
 const VERTICES = [[0, -1], [Math.sqrt(3) / 2, -.5], [Math.sqrt(3) / 2, .5], [0, 1],
@@ -130,10 +130,7 @@ function terrain(ctx, tile, x, y) {
   ctx.translate(x, y);
   ctx.scale(R / 57, R / 57);
   ctx.translate(-x, -y);
-  const wash = ctx.createLinearGradient(x - 15, y - R, x + 20, y + R);
-  wash.addColorStop(0, light);
-  wash.addColorStop(1, base);
-  ctx.fillStyle = wash;
+  ctx.fillStyle = base;
   ctx.fillRect(x - R, y - R, R * 2, R * 2);
   switch (tile.type) {
     case 1:
@@ -194,10 +191,6 @@ function terrain(ctx, tile, x, y) {
       }
       break;
   }
-  for (let i = 0; i < 450; i++) {
-    ctx.fillStyle = i % 2 ? '#352c2015' : '#faefcd27';
-    ctx.fillRect(x + (rnd() - .5) * 110, y + (rnd() - .5) * 120, 1.1, 1.1);
-  }
   ctx.restore();
   polygon(ctx, vertices, null, '#423f324f', 1.5);
   polygon(ctx, hexVertices(x, y, R - 4.2), null, '#f6e9b747', 1);
@@ -209,7 +202,7 @@ function token(ctx, x, y, number, lastRoll, blocked) {
   circle(ctx, x, y, 16, number === lastRoll ? '#efc96f' : '#e8dcc7', '#795d4580', 1.4);
   circle(ctx, x, y, 13.5, null, '#a2856b5c');
   ctx.fillStyle = blocked ? '#615b50' : hot ? '#9c3b2a' : '#322f25';
-  ctx.font = '800 21px Georgia, serif';
+  ctx.font = '800 21px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(number, x, y - 2);
