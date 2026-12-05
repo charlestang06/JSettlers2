@@ -708,3 +708,17 @@ body:has(#game:not([hidden])) .quiet { padding-block: 5px; }
 @media (max-width: 670px) {
   .hand-card-button { flex-basis: 16.6%; }
 }
+
+.trade-notices .partners { gap: 4px; }
+.trade-notices .partner {
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--recipient-color);
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-size: .72rem;
+  cursor: pointer;
+}
+.trade-notices .partner:has(:checked) {
+  background: color-mix(in srgb, var(--recipient-color) 20%, var(--sand));
+}
+.trade-notices .partner input { margin: 0; }

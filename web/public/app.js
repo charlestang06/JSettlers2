@@ -671,16 +671,12 @@ function tradeDialog(heading, hide) {
 
   const give = tradePicker('You give', draft.give, state.hand.map((count, i) => draft.get[i] ? 0 : count), 'give');
   const get = tradePicker('You get', draft.get, state.hand.map((_, i) => draft.give[i] ? 0 : 20), 'get');
-  const partners = element('div', 'partners');
+  const partners = element('fieldset', 'partners');
+  partners.append(element('legend', '', 'Send to'));
   const eligible = state.players.filter(p => p.seat !== state.seat && (state.turn === state.seat || p.seat === state.turn));
-  const selected = eligible.filter(p => draft.to & (1 << p.seat));
-  const recipient = selected.length === 1 ? selected[0].name : selected.length === eligible.length ? 'All players' : selected.length + ' players';
-  const options = element('details', 'trade-recipients');
-  options.open = draft.showRecipients || false;
-  options.addEventListener('toggle', () => { if (options.isConnected) draft.showRecipients = options.open; });
-  options.append(element('summary', '', 'To ' + recipient), partners);
   for (const p of eligible) {
     const label = element('label', 'partner');
+    label.style.setProperty('--recipient-color', SEAT_COLORS[p.seat]);
     const pick = document.createElement('input');
     pick.type = 'checkbox';
     pick.checked = Boolean(draft.to & (1 << p.seat));
@@ -704,7 +700,7 @@ function tradeDialog(heading, hide) {
   bank.title = pay < 0 ? 'Select four matching cards by default' : RESOURCE[pay] + ' trades at ' + state.rates[pay] + ':1';
   const actions = element('div', 'offer-actions trade-confirm');
   actions.append(bank, create);
-  return group(heading, give, get, options, actions);
+  return group(heading, give, get, partners, actions);
 }
 
 function tradePicker(title, counts, limits, key) {
