@@ -103,6 +103,13 @@ final class WebSeat extends SOCDisplaylessPlayerClient implements AutoCloseable 
                     log("dice", playerName(getGame(room).getCurrentPlayerNumber()), "rolled " + lastRoll);
                 }
                 break;
+            case SOCMessage.DICERESULTRESOURCES:
+                SOCDiceResultResources production = (SOCDiceResultResources) message;
+                for (int i = 0; i < production.playerNum.size(); i++) {
+                    log("production", playerName(production.playerNum.get(i)),
+                            "received " + describeResources(production.playerRsrc.get(i)));
+                }
+                break;
             case SOCMessage.GAMESERVERTEXT:
                 log("system", "", ((SOCGameServerText) message).getText());
                 break;
@@ -455,6 +462,15 @@ final class WebSeat extends SOCDisplaylessPlayerClient implements AutoCloseable 
             set.setAmount(amount, RESOURCES[i]);
         }
         return set;
+    }
+
+    private static String describeResources(SOCResourceSet resources) {
+        String[] names = {"wood", "brick", "wool", "grain", "ore"};
+        List<String> gains = new ArrayList<>();
+        int[] counts = amounts(resources);
+        for (int i = 0; i < counts.length; i++)
+            if (counts[i] > 0) gains.add(counts[i] + " " + names[i]);
+        return String.join(", ", gains);
     }
 
     private static int[] amounts(SOCResourceSet resources) {
