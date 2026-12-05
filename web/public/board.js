@@ -248,9 +248,9 @@ function port(ctx, type, a, b, tile) {
   const x = middle[0] + toward[0] * 36;
   const y = middle[1] + toward[1] * 36;
   for (const p of [a, b]) {
-    const end = [p[0] * .52 + middle[0] * .48, p[1] * .52 + middle[1] * .48];
-    line(ctx, [end, [end[0] + toward[0] * 24, end[1] + toward[1] * 24]], '#503d325c', 6.2);
-    line(ctx, [end, [end[0] + toward[0] * 24, end[1] + toward[1] * 24]], '#c49e70', 3.2);
+    const end = [x + (p[0] - middle[0]) * .24, y + (p[1] - middle[1]) * .24];
+    line(ctx, [p, end], '#503d325c', 6.2);
+    line(ctx, [p, end], '#c49e70', 3.2);
   }
   circle(ctx, x, y + 2, 16, '#123b418c');
   circle(ctx, x, y, 16, '#e8dcc7', '#55746d', 1.6);
