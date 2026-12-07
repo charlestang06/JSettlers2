@@ -490,6 +490,10 @@ public class MessageHandler
                 handleACCEPTOFFER((SOCAcceptOffer) mes);
                 break;
 
+            case SOCMessage.TABLETOPTRADE:
+                handleTABLETOPTRADE((SOCTabletopTrade) mes);
+                break;
+
             /**
              * the trade message needs to be cleared
              */
@@ -1879,6 +1883,13 @@ public class MessageHandler
         if (ga == null)
             return;
 
+        final int[] stock = mes.getTabletopBankSnapshot();
+        if (stock != null)
+        {
+            ga.setTabletopBankSnapshot(stock);
+            return;
+        }
+
         final int[] etypes = mes.getElementTypes(), values = mes.getValues();
         for (int i = 0; i < etypes.length; ++i)
             handleGAMEELEMENT(ga, GEType.valueOf(etypes[i]), values[i]);
@@ -2326,6 +2337,17 @@ public class MessageHandler
         pcl.playerTradeAccepted
             (ga.getPlayer(mes.getOfferingNumber()), ga.getPlayer(mes.getAcceptingNumber()),
              mes.getResToOfferingPlayer(), mes.getResToAcceptingPlayer());
+    }
+
+    private void handleTABLETOPTRADE(final SOCTabletopTrade state)
+    {
+        final SOCGame game = client.games.get(state.getGame());
+        if (game == null || !game.isTabletopPractice() || !state.isState())
+            return;
+        gms.updateTabletopTrade(game, state);
+        PlayerClientListener listener = client.getClientListener(state.getGame());
+        if (listener != null)
+            listener.tabletopTradeUpdated(state);
     }
 
     /**

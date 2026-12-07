@@ -22,6 +22,7 @@
 package soc.client;
 
 import soc.game.SOCPlayer;
+import soc.game.SOCGame;
 import soc.game.SOCResourceConstants;
 import soc.game.SOCResourceSet;
 
@@ -243,7 +244,10 @@ import javax.swing.SwingConstants;
                 (pick[0].getIntValue(), pick[1].getIntValue(), pick[2].getIntValue(),
                  pick[3].getIntValue(), pick[4].getIntValue(), 0);
 
-            if (rsrcs.getTotal() == numPickNeeded)
+            final SOCGame game = playerInterface.getGame();
+            final boolean tabletopPick = ! isDiscard && game.isTabletopPractice()
+                && (game.getGameState() == SOCGame.WAITING_FOR_DISCOVERY);
+            if ((rsrcs.getTotal() == numPickNeeded) && (! tabletopPick || game.isTabletopDiscoveryPick(rsrcs)))
             {
                 final GameMessageSender messageSender = playerInterface.getClient().getGameMessageSender();
                 if (isDiscard)
@@ -312,6 +316,15 @@ import javax.swing.SwingConstants;
             }
             else if ((target == pick[i]) && ((keep[i].getIntValue() > 0) || ! isDiscard))
             {
+                if (! isDiscard)
+                {
+                    final SOCGame game = playerInterface.getGame();
+                    if (game.isTabletopPractice() && (game.getGameState() == SOCGame.WAITING_FOR_DISCOVERY)
+                        && ((game.getTabletopBankAmount(SOCResourceConstants.CLAY + i) <= pick[i].getIntValue())
+                            || ((numPickNeeded > 1) && (numChosen >= numPickNeeded))))
+                        return;
+                }
+
                 if ((numPickNeeded == 1) && (numChosen == 1))
                 {
                     // We only need 1 total, change our previous choice to the new one

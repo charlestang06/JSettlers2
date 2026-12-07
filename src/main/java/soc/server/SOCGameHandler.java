@@ -1742,6 +1742,7 @@ public class SOCGameHandler extends GameHandler
         // before v2.0.00, current player number (SETTURN) was sent here,
         // between membersCommand and GAMESTATE.
 
+        sendTabletopBankSnapshot(gameData, c);
         srv.messageToPlayer
             (c, gameName, SOCServer.PN_OBSERVER,
              new SOCGameState(gameName, gameState));
@@ -2440,6 +2441,19 @@ public class SOCGameHandler extends GameHandler
         return true;
     }
 
+    /** Publish one typed aggregate from the authoritative local table. */
+    void sendTabletopBankSnapshot(final SOCGame ga, final Connection only)
+    {
+        if (! ga.isAtServer || ! ga.isTabletopPractice())
+            return;
+        final String name = ga.getName();
+        final SOCGameElements bank = SOCGameElements.tabletopBank(name, ga.getTabletopBankSnapshot());
+        if (only == null)
+            srv.messageToGame(name, true, bank);
+        else
+            srv.messageToPlayer(only, name, SOCServer.PN_NON_EVENT, bank);
+    }
+
     /**
      * {@inheritDoc}
      *<P>
@@ -2525,6 +2539,8 @@ public class SOCGameHandler extends GameHandler
     {
         if (ga == null)
             return false;
+
+        sendTabletopBankSnapshot(ga, null);
 
         final int gaState = ga.getGameState();
         final int cpn = ga.getCurrentPlayerNumber();
@@ -3462,6 +3478,7 @@ public class SOCGameHandler extends GameHandler
                 (ga, 0, SOCStringManager.VERSION_FOR_I18N - 1,
                  new SOCGameTextMsg(gaName, SOCServer.SERVERNAME, txt), true);
         }
+        sendTabletopBankSnapshot(ga, null);
     }
 
     /**
@@ -4293,6 +4310,12 @@ public class SOCGameHandler extends GameHandler
             return;  // <--- early return ---
         }
 
+        if (game.isTabletopPractice())
+        {
+            srv.messageToPlayer(c, gaName, SOCServer.PN_NON_EVENT,
+                "Debug resource grants are disabled at finite-bank Practice tables.");
+            return;
+        }
         ResourceSet rset = new SOCResourceSet(resources);
         pl.getResources().add(rset);
         reportRsrcGainLoss(game, rset, false, false, pl.getPlayerNumber(), -1, null);

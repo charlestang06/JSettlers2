@@ -829,6 +829,125 @@ public class SOCGame implements Serializable, Cloneable
      */
     public boolean isPractice;
 
+    /** Local classic Practice starts with this many cards of each resource. */
+    private static final int TABLETOP_RESOURCE_STOCK = 19;
+
+    /** Aggregate explicitly sent by the Practice server. Client hands never determine bank stock. */
+    private transient volatile int[] tabletopBankSnapshot;
+
+    public boolean isTabletopPractice()
+    {
+        return isPractice && (maxPlayers == 4) && ! hasSeaBoard
+            && Boolean.getBoolean("jsettlers.tabletopPractice");
+    }
+
+    /**
+     * Exact public bank in CLAY, ORE, SHEEP, WHEAT, WOOD order, or null if unknown or out of scope.
+     * Callers on the authoritative server use the game monitor while reading the position.
+     */
+    public int[] getTabletopBankSnapshot()
+    {
+        if (! isTabletopPractice())
+            return null;
+
+        if (! isAtServer)
+        {
+            final int[] snapshot = tabletopBankSnapshot;
+            return (snapshot != null) ? snapshot.clone() : null;
+        }
+
+        final int[] stock = new int[5];
+        Arrays.fill(stock, TABLETOP_RESOURCE_STOCK);
+        // A seat being replaced can still hold cards. Count all seats, even temporarily vacant ones.
+        for (final SOCPlayer player : players)
+        {
+            final SOCResourceSet hand = player.getResources();
+            if (hand.getAmount(SOCResourceConstants.UNKNOWN) != 0)
+                throw new IllegalStateException("Unknown resource cards in the tabletop referee");
+            for (int type = SOCResourceConstants.CLAY; type <= SOCResourceConstants.WOOD; ++type)
+                stock[type - SOCResourceConstants.CLAY] -= hand.getAmount(type);
+        }
+        for (final int amount : stock)
+            if ((amount < 0) || (amount > TABLETOP_RESOURCE_STOCK))
+                throw new IllegalStateException("Resource conservation violated in tabletop Practice");
+        return stock;
+    }
+
+    /** Number of these resources in the published/authoritative bank, or -1 if unknown. */
+    public int getTabletopBankAmount(final int resourceType)
+    {
+        if ((resourceType < SOCResourceConstants.CLAY) || (resourceType > SOCResourceConstants.WOOD))
+            throw new IllegalArgumentException("Not a base-game resource type: " + resourceType);
+        final int[] stock = getTabletopBankSnapshot();
+        return (stock != null) ? stock[resourceType - SOCResourceConstants.CLAY] : -1;
+    }
+
+    /** Apply one atomic server-originated public bank snapshot to a local client replica. */
+    public void setTabletopBankSnapshot(final int[] stock)
+    {
+        if (isAtServer || ! isTabletopPractice())
+            return;
+        if ((stock == null) || (stock.length != 5))
+            throw new IllegalArgumentException("Expected all five tabletop resource counts");
+        for (final int amount : stock)
+            if ((amount < 0) || (amount > TABLETOP_RESOURCE_STOCK))
+                throw new IllegalArgumentException("Invalid tabletop resource stock");
+        tabletopBankSnapshot = stock.clone();
+    }
+
+    /** Number of cards to pick for Year of Plenty, or -1 before a finite-bank snapshot arrives. */
+    public int getTabletopDiscoveryPickCount()
+    {
+        if (! isTabletopPractice())
+            return 2;
+        final int[] stock = getTabletopBankSnapshot();
+        if (stock == null)
+            return -1;
+        int total = 0;
+        for (final int amount : stock)
+            total += amount;
+        return Math.min(2, total);
+    }
+
+    /** Whether the typed selection has the required size and is funded by the known finite bank. */
+    public boolean isTabletopDiscoveryPick(final ResourceSet pick)
+    {
+        final int[] stock = getTabletopBankSnapshot();
+        if (stock == null)
+            return false;
+        int total = 0;
+        for (final int amount : stock)
+            total += amount;
+        return (total > 0) && (pick.getTotal() == Math.min(total, 2)) && containsTabletopResources(stock, pick);
+    }
+
+    /**
+     * All requested cards must be real and currently available. Unknown cards and negative amounts
+     * are never valid in a request to the tabletop bank.
+     */
+    private static boolean containsTabletopResources(final int[] stock, final ResourceSet requested)
+    {
+        if (! isTabletopResourceSet(requested))
+            return false;
+        for (int type = SOCResourceConstants.CLAY; type <= SOCResourceConstants.WOOD; ++type)
+            if (requested.getAmount(type) > stock[type - SOCResourceConstants.CLAY])
+                return false;
+        return true;
+    }
+
+    private static boolean isTabletopResourceSet(final ResourceSet resources)
+    {
+        int total = 0;
+        for (int type = SOCResourceConstants.CLAY; type <= SOCResourceConstants.WOOD; ++type)
+        {
+            final int amount = resources.getAmount(type);
+            if ((amount < 0) || (amount > TABLETOP_RESOURCE_STOCK))
+                return false;
+            total += amount;
+        }
+        return (resources.getAmount(SOCResourceConstants.UNKNOWN) == 0) && (total == resources.getTotal());
+    }
+
     /**
      * true if the game's only players are bots, no humans.  Useful for bot AI experiments.
      * Not sent over the network: Must be set at server, or set at bot client at start of game.
@@ -5834,14 +5953,29 @@ public class SOCGame implements Serializable, Cloneable
             /**
              * distribute resources
              */
-            for (int i = 0; i < maxPlayers; i++)
+            if (isAtServer && isTabletopPractice())
             {
-                if (! isSeatVacant(i))
+                final SOCResourceSet[] claims = new SOCResourceSet[maxPlayers];
+                for (int i = 0; i < maxPlayers; ++i)
+                    if (! isSeatVacant(i))
+                        claims[i] = getResourcesGainedFromRoll(players[i], currentDice);
+
+                limitTabletopProduction(claims, getTabletopBankSnapshot());
+                for (int i = 0; i < maxPlayers; ++i)
+                    if (claims[i] != null)
+                        players[i].addRolledResources(claims[i]);
+            }
+            else
+            {
+                for (int i = 0; i < maxPlayers; i++)
                 {
-                    SOCPlayer pl = players[i];
-                    pl.addRolledResources(getResourcesGainedFromRoll(pl, currentDice));
-                    if (hasSeaBoard && pl.getNeedToPickGoldHexResources() > 0)
-                        anyGoldHex = true;
+                    if (! isSeatVacant(i))
+                    {
+                        SOCPlayer pl = players[i];
+                        pl.addRolledResources(getResourcesGainedFromRoll(pl, currentDice));
+                        if (hasSeaBoard && pl.getNeedToPickGoldHexResources() > 0)
+                            anyGoldHex = true;
+                    }
                 }
             }
 
@@ -5938,6 +6072,39 @@ public class SOCGame implements Serializable, Cloneable
                 robberyWithPirateNotRobber = false;
                 gameState = PLACING_ROBBER;
             }
+        }
+    }
+
+    /**
+     * Apply the tabletop shortage rule to a complete roll before any hands are changed.
+     * If several players are owed the short resource, nobody receives it. A lone
+     * claimant receives the remaining stock. Types with enough stock are unaffected.
+     */
+    static void limitTabletopProduction(final SOCResourceSet[] claims, final int[] stock)
+    {
+        for (int type = SOCResourceConstants.CLAY; type <= SOCResourceConstants.WOOD; ++type)
+        {
+            int total = 0;
+            int count = 0;
+            SOCResourceSet soleClaim = null;
+            for (final SOCResourceSet claim : claims)
+                if ((claim != null) && (claim.getAmount(type) > 0))
+                {
+                    total += claim.getAmount(type);
+                    ++count;
+                    soleClaim = claim;
+                }
+
+            final int available = stock[type - SOCResourceConstants.CLAY];
+            if (total <= available)
+                continue;
+
+            if (count == 1)
+                soleClaim.setAmount(available, type);
+            else
+                for (final SOCResourceSet claim : claims)
+                    if (claim != null)
+                        claim.setAmount(0, type);
         }
     }
 
@@ -7542,9 +7709,15 @@ public class SOCGame implements Serializable, Cloneable
             return false;
 
         final SOCPlayer currPlayer = players[currentPlayerNumber];
-        return ((currPlayer.lastActionBankTrade_get != null)
-                && currPlayer.lastActionBankTrade_get.equals(undo_got)
-                && currPlayer.lastActionBankTrade_give.equals(undo_gave));
+        final boolean undoMatches = (currPlayer.lastActionBankTrade_get != null)
+            && currPlayer.lastActionBankTrade_get.equals(undo_got)
+            && currPlayer.lastActionBankTrade_give.equals(undo_gave);
+        if (! undoMatches)
+            return false;
+        final int[] stock = getTabletopBankSnapshot();
+        return (stock == null) || (isTabletopResourceSet(undo_got)
+            && currPlayer.getResources().contains(undo_got)
+            && containsTabletopResources(stock, undo_gave));
     }
 
     /**
@@ -7569,6 +7742,10 @@ public class SOCGame implements Serializable, Cloneable
             return true;
 
         final SOCPlayer currPlayer = players[currentPlayerNumber];
+
+        final int[] stock = getTabletopBankSnapshot();
+        if ((stock != null) && (! isTabletopResourceSet(give) || ! containsTabletopResources(stock, get)))
+            return false;
 
         if ((give.getTotal() < 2) || (get.getTotal() == 0))
         {
@@ -7699,6 +7876,9 @@ public class SOCGame implements Serializable, Cloneable
      */
     public void makeBankTrade(SOCResourceSet give, SOCResourceSet get)
     {
+        if (isAtServer && isTabletopPractice() && ! canMakeBankTrade(give, get))
+            throw new IllegalArgumentException("Unavailable tabletop bank trade");
+
         final SOCPlayer currPlayer = players[currentPlayerNumber];
 
         if (lastActionWasBankTrade
@@ -8307,7 +8487,7 @@ public class SOCGame implements Serializable, Cloneable
             return false;
         }
 
-        return true;
+        return getTabletopDiscoveryPickCount() != 0;
     }
 
     /**
@@ -8562,7 +8742,7 @@ public class SOCGame implements Serializable, Cloneable
      * @return true if the current player can
      *         do the discovery card action
      *         (state is {@link #WAITING_FOR_DISCOVERY})
-     *         and the pick contains exactly 2 resources
+     *         and the pick contains exactly 2 resources (or the last card in a tabletop bank)
      *
      * @param pick  the resources that the player wants
      */
@@ -8573,12 +8753,10 @@ public class SOCGame implements Serializable, Cloneable
             return false;
         }
 
-        if (pick.getTotal() != 2)
-        {
-            return false;
-        }
+        if (isTabletopPractice())
+            return isTabletopDiscoveryPick(pick);
 
-        return true;
+        return pick.getTotal() == 2;
     }
 
     /**
@@ -8600,6 +8778,9 @@ public class SOCGame implements Serializable, Cloneable
      */
     public void doDiscoveryAction(SOCResourceSet pick)
     {
+        if (isAtServer && isTabletopPractice() && ! canDoDiscoveryAction(pick))
+            throw new IllegalArgumentException("Unavailable tabletop Discovery pick");
+
         for (int i = SOCResourceConstants.CLAY; i <= SOCResourceConstants.WOOD;
                 i++)
         {

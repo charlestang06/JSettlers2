@@ -34,6 +34,7 @@ import soc.game.SOCResourceConstants;
 import soc.game.SOCResourceSet;
 import soc.game.SOCSpecialItem;
 import soc.game.SOCTradeOffer;
+import soc.message.SOCTabletopTrade;
 import soc.message.SOCCancelBuildRequest;  // for INV_ITEM_PLACE_CANCEL constant
 import soc.util.SOCStringManager;
 
@@ -1534,11 +1535,21 @@ import javax.swing.UIManager;
             // old server version won't send SOCBankTrade if successful:
             // must take some actions now instead of when that message is received
 
-        if (isFromTradePanel && (isOldServer || (player.getCurrentOffer() != null)))
-            messageSender.clearOffer(game);
-
         SOCResourceSet giveSet = new SOCResourceSet(give);
         SOCResourceSet getSet = new SOCResourceSet(get);
+        final int[] tabletopStock = game.getTabletopBankSnapshot();
+        if (tabletopStock != null)
+        {
+            for (int i = 0; i < tabletopStock.length; ++i)
+                if (getSet.getAmount(i + SOCResourceConstants.CLAY) > tabletopStock[i])
+                {
+                    playerInterface.printKeyed("reply.common.trade.cannot_make");
+                    return;
+                }
+        }
+
+        if (isFromTradePanel && (isOldServer || (player.getCurrentOffer() != null)))
+            messageSender.clearOffer(game);
         messageSender.bankTrade(game, giveSet, getSet);
 
         bankGive = giveSet;
@@ -1839,6 +1850,9 @@ import javax.swing.UIManager;
         messageSender.endTurn(game);
     }
 
+    private volatile long displayedTabletopOffer;
+    private volatile long composedTabletopCounter;
+
     /**
      * Handle a click on the trade offer Accept button. Check if player can accept the offer,
      * given their resources. If not, print a message and return. Otherwise:
@@ -1865,7 +1879,14 @@ import javax.swing.UIManager;
         counterOfferPanel.setVisible(false);  // might already be hidden
         checkTradePanelLayoutSize();
 
-        client.getGameMessageSender().acceptOffer(game, playerNumber);
+        if (game.isTabletopPractice())
+        {
+            long generation = displayedTabletopOffer;
+            if (generation > 0)
+                messageSender.sendTabletopTrade(game, SOCTabletopTrade.accept(game.getName(), generation));
+        } else {
+            client.getGameMessageSender().acceptOffer(game, playerNumber);
+        }
         disableBankUndoButton();
     }
 
@@ -1894,6 +1915,7 @@ import javax.swing.UIManager;
      */
     /* package */ void clickOfferCounterButton()
     {
+        composedTabletopCounter = displayedTabletopOffer;
         counterOfferPanel.setVisible(true);
         offerPanel.setButtonRowVisible(false, true);
         checkTradePanelLayoutSize();
@@ -1934,6 +1956,17 @@ import javax.swing.UIManager;
         }
         else
         {
+            if (game.isTabletopPractice())
+            {
+                long generation = composedTabletopCounter;
+                if (generation > 0)
+                    messageSender.sendTabletopTrade(game, SOCTabletopTrade.counter(
+                        game.getName(), generation, giveSet, getSet));
+                offerPanel.setVisible(false);
+                counterOfferPanel.setVisible(false);
+                checkTradePanelLayoutSize();
+                return;
+            }
             // offer to only the player that made the original offer
             boolean[] to = new boolean[game.maxPlayers];
             to[playerNumber] = true;
@@ -3123,6 +3156,8 @@ import javax.swing.UIManager;
                     if (! playerIsClient)
                     {
                         messagePanel.setVisible(false);
+                        if (game.isTabletopPractice())
+                            displayedTabletopOffer = messageSender.tabletopGeneration(game, currentOffer);
                         offerPanel.setTradeOffer(currentOffer);
                         offerPanel.setVisible(true);
                         if (offerHidesControls)
@@ -3186,7 +3221,14 @@ import javax.swing.UIManager;
      */
     public void rejectOfferAtClient()
     {
-        messageSender.rejectOffer(game);
+        if (game.isTabletopPractice())
+        {
+            long generation = displayedTabletopOffer;
+            if (generation > 0)
+                messageSender.sendTabletopTrade(game, SOCTabletopTrade.decline(game.getName(), generation));
+        } else {
+            messageSender.rejectOffer(game);
+        }
 
         messagePanel.setText(null);
         messagePanel.setVisible(false);
@@ -3348,6 +3390,8 @@ import javax.swing.UIManager;
      */
     public void clearOffer(boolean updateSendCheckboxes)
     {
+        displayedTabletopOffer = 0;
+        composedTabletopCounter = 0;
         messagePanel.setText(null);
         messagePanel.setVisible(false);
 

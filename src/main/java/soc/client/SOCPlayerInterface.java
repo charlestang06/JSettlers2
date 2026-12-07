@@ -46,6 +46,7 @@ import soc.game.SOCSettlement;
 import soc.game.SOCShip;
 import soc.game.SOCSpecialItem;
 import soc.game.SOCTradeOffer;
+import soc.message.SOCTabletopTrade;
 import soc.game.SOCVillage;
 import soc.message.SOCMessage;
 import soc.message.SOCPlayerElement.PEType;
@@ -2538,6 +2539,7 @@ public class SOCPlayerInterface extends JFrame
     public void gameDisconnected(final boolean wasDeleted, final String errorMessage)
     {
         gameHasErrorOrDeletion = true;
+        javax.swing.SwingUtilities.invokeLater(this::closeTabletopTrade);
 
         if (textInputIsInitial)
             textInputSetToInitialPrompt(false);  // Clear, set foreground color
@@ -3349,7 +3351,9 @@ public class SOCPlayerInterface extends JFrame
         switch (gs)
         {
         case SOCGame.WAITING_FOR_DISCOVERY:
-            showDiscardOrGainDialog(2, false);
+            final int countToPick = game.getTabletopDiscoveryPickCount();
+            if (countToPick > 0)
+                showDiscardOrGainDialog(countToPick, false);
             break;
 
         case SOCGame.WAITING_FOR_MONOPOLY:
@@ -3977,6 +3981,51 @@ public class SOCPlayerInterface extends JFrame
         int pn = p.getPlayerNumber();
         return hands[pn].isClientPlayer();
         //return p.getName().equals(client.getNickname());
+    }
+
+    private TabletopTradeDialog tabletopTradeDialog;
+    private SOCTabletopTrade lastTabletopTrade;
+
+    private void closeTabletopTrade()
+    {
+        if (tabletopTradeDialog != null)
+        {
+            tabletopTradeDialog.dispose();
+            tabletopTradeDialog = null;
+        }
+    }
+
+    private void updateTabletopTrade(SOCTabletopTrade state)
+    {
+        javax.swing.SwingUtilities.invokeLater(() -> {
+            if (!isDisplayable() || gameHasErrorOrDeletion || !game.getName().equals(state.getGame()))
+                return;
+            SOCTabletopTrade prior = lastTabletopTrade;
+            lastTabletopTrade = state;
+            for (int index = 0; index < state.getReplies().size(); ++index)
+            {
+                SOCTabletopTrade.Reply reply = state.getReplies().get(index);
+                if (reply.getKind().equals("pending") || (prior != null && prior.getGeneration() == state.getGeneration()
+                    && !prior.getReplies().get(index).getKind().equals("pending")))
+                    continue;
+                String seller = game.getPlayer(reply.getSeat()).getName();
+                if (seller == null)
+                    seller = "Seat " + (reply.getSeat() + 1);
+                if (reply.getKind().equals("counter"))
+                    print(seller + " counteroffered to give " + TabletopTradeDialog.describe(reply.getGet())
+                        + " for " + TabletopTradeDialog.describe(reply.getGive()) + ".");
+                else
+                    print(seller + (reply.getKind().equals("willing") ? " is willing to pay the original price." : " declined."));
+            }
+            if (!"open".equals(state.getOutcome()) || getClientPlayerNumber() != state.getOwner())
+            {
+                closeTabletopTrade();
+                return;
+            }
+            if (tabletopTradeDialog == null)
+                tabletopTradeDialog = new TabletopTradeDialog(this);
+            tabletopTradeDialog.update(state);
+        });
     }
 
     //========================================================
@@ -4848,6 +4897,12 @@ public class SOCPlayerInterface extends JFrame
         public void requestedTradeRejection(SOCPlayer rejecter)
         {
             pi.getPlayerHandPanel(rejecter.getPlayerNumber()).rejectOfferShowNonClient();
+        }
+
+        @Override
+        public void tabletopTradeUpdated(SOCTabletopTrade state)
+        {
+            pi.updateTabletopTrade(state);
         }
 
         public void playerTradeAccepted

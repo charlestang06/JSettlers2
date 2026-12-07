@@ -467,6 +467,9 @@ public abstract class SOCMessage implements Serializable, Cloneable
      */
     public static final int DECLINEPLAYERREQUEST = 1104;  // Decline player's request, 20211208, v2.5.00
 
+    /** Generation-bound market commands and snapshots for opt-in local tabletop Practice. */
+    public static final int TABLETOPTRADE = 1105;
+
     /////////////////////////////////////////
     // REQUEST FOR FUTURE MESSAGE NUMBERS: //
     /////////////////////////////////////////
@@ -866,6 +869,9 @@ public abstract class SOCMessage implements Serializable, Cloneable
 
             case ACCEPTOFFER:
                 return SOCAcceptOffer.parseDataStr(data);
+
+            case TABLETOPTRADE:
+                return SOCTabletopTrade.parseDataStr(data);
 
             case BANKTRADE:
                 return SOCBankTrade.parseDataStr(data);

@@ -29,6 +29,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.NoSuchElementException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 import soc.debug.D;
 import soc.game.ResourceSet;
@@ -94,6 +97,13 @@ public class SOCGameMessageHandler
     /** Our SOCGameHandler */
     private final SOCGameHandler handler;
 
+    private static final ScheduledExecutorService TABLETOP_DEADLINES =
+        Executors.newSingleThreadScheduledExecutor(task -> {
+            Thread worker = new Thread(task, "tabletop-practice-offer-deadline");
+            worker.setDaemon(true);
+            return worker;
+        });
+
     public SOCGameMessageHandler(SOCServer srv, SOCGameHandler sgh)
     {
         this.srv = srv;
@@ -123,6 +133,24 @@ public class SOCGameMessageHandler
         (SOCGame game, SOCMessageForGame message, Connection connection)
         throws Exception
     {
+        if (game.isTabletopPractice() && blocksWhileChoosingTrade(message.getType()))
+        {
+            game.takeMonitor();
+            try
+            {
+                if (TabletopTradeMarket.active(game) != null)
+                {
+                    if (connection != null)
+                        tabletopRejected(game, connection, "Choose a trade or withdraw your offer first.");
+                    return true;
+                }
+            }
+            finally
+            {
+                game.releaseMonitor();
+            }
+        }
+
         switch (message.getType())
         {
 
@@ -240,6 +268,10 @@ public class SOCGameMessageHandler
             //ga = (SOCGame)gamesData.get(((SOCAcceptOffer)mes).getGame());
             //currentGameEventRecord.setSnapshot(ga);
             //saveCurrentGameEventRecord(((SOCAcceptOffer)mes).getGame());
+            break;
+
+        case SOCMessage.TABLETOPTRADE:
+            handleTabletopTrade(game, connection, (SOCTabletopTrade) message);
             break;
 
         case SOCMessage.BANKTRADE:
@@ -1409,6 +1441,131 @@ public class SOCGameMessageHandler
 
     /// Player trades and bank trades ///
 
+    private static boolean blocksWhileChoosingTrade(int message)
+    {
+        switch (message)
+        {
+        case SOCMessage.BANKTRADE:
+        case SOCMessage.BUILDREQUEST:
+        case SOCMessage.PUTPIECE:
+        case SOCMessage.CANCELBUILDREQUEST:
+        case SOCMessage.PLAYDEVCARDREQUEST:
+        case SOCMessage.BUYDEVCARDREQUEST:
+        case SOCMessage.ENDTURN:
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    private void tabletopRejected(SOCGame game, Connection connection, String reason)
+    {
+        srv.messageToPlayer(connection, game.getName(), SOCServer.PN_REPLY_TO_UNDETERMINED,
+            new SOCGameServerText(game.getName(), reason));
+    }
+
+    private void tabletopOffered(SOCGame game, SOCPlayer owner, Connection connection, SOCTradeOffer proposal)
+    {
+        game.takeMonitor();
+        try
+        {
+            TabletopTradeMarket market = TabletopTradeMarket.start(game, owner, proposal);
+            if (market == null)
+            {
+                tabletopRejected(game, connection, "That tabletop offer is invalid or a previous offer is open.");
+                return;
+            }
+            srv.messageToGame(game.getName(), true, market.update());
+            handler.sendTradeOffer(owner, null);
+            final long generation = market.generation();
+            final long waitMillis = Math.max(1_000L, Long.getLong("jsettlers.tabletopTradeWaitMillis", 15_000L));
+            TABLETOP_DEADLINES.schedule(() -> srv.inQueue.post(() -> {
+                if (srv.getGame(game.getName()) != game)
+                    return;
+                try
+                {
+                    handler.getMessageHandler().dispatch(game, SOCTabletopTrade.expire(game.getName(), generation), null);
+                }
+                catch (Exception error)
+                {
+                    D.ebugPrintStackTrace(error, "Tabletop offer timeout");
+                }
+            }), waitMillis, TimeUnit.MILLISECONDS);
+        }
+        finally
+        {
+            game.releaseMonitor();
+        }
+    }
+
+    /** Apply the exact command under the same game monitor used by ordinary JSettlers trades. */
+    private void handleTabletopTrade(SOCGame game, Connection connection, SOCTabletopTrade request)
+    {
+        if (!game.isTabletopPractice() || !game.getName().equals(request.getGame()) || request.isState())
+            return;
+        boolean timer = SOCTabletopTrade.EXPIRE.equals(request.getAction());
+        if (timer != (connection == null))
+            return;
+
+        game.takeMonitor();
+        try
+        {
+            TabletopTradeMarket market = TabletopTradeMarket.forRequest(game, request);
+            if (market == null)
+            {
+                if (connection != null)
+                    tabletopRejected(game, connection, "That tabletop invitation has closed.");
+                return;
+            }
+            SOCPlayer player = connection == null ? null : game.getPlayer(connection.getData());
+            if (!timer && player == null)
+                return;
+            int seat = player == null ? -1 : player.getPlayerNumber();
+            SOCTabletopTrade before = market.update();
+            boolean valid, paid = false;
+            switch (request.getAction())
+            {
+            case SOCTabletopTrade.EXPIRE:
+                market.expireReplies(game);
+                valid = true;
+                break;
+            case SOCTabletopTrade.CANCEL:
+                valid = market.cancel(game, seat);
+                break;
+            case SOCTabletopTrade.CHOOSE:
+                TabletopTradeMarket.Payment choice = market.choice(game, seat, request.getChoiceId());
+                valid = choice != null && executeTradeLocked(game, choice.offering, choice.accepting, connection);
+                if (valid)
+                {
+                    paid = true;
+                    market.close(game, "settled", request.getChoiceId());
+                }
+                break;
+            default:
+                valid = market.reply(game, seat, request);
+                break;
+            }
+            if (!valid)
+            {
+                tabletopRejected(game, connection, "That tabletop reply or price is no longer available.");
+                srv.messageToPlayer(connection, game.getName(), seat, market.update());
+                return;
+            }
+            SOCTabletopTrade update = market.update();
+            if (!paid && !"open".equals(update.getOutcome()))
+            {
+                srv.messageToGame(game.getName(), true, new SOCClearOffer(game.getName(), -1));
+                srv.messageToGame(game.getName(), true, new SOCClearTradeMsg(game.getName(), -1));
+            }
+            if (update != before)
+                srv.messageToGame(game.getName(), true, update);
+        }
+        finally
+        {
+            game.releaseMonitor();
+        }
+    }
+
 
     /**
      * handle "make offer" message.
@@ -1435,6 +1592,11 @@ public class SOCGameMessageHandler
         final SOCPlayer player = ga.getPlayer(c.getData());
         if (player == null)
             return;
+        if (ga.isTabletopPractice())
+        {
+            tabletopOffered(ga, player, c, offer);
+            return;
+        }
 
         try
         {
@@ -1494,6 +1656,8 @@ public class SOCGameMessageHandler
      */
     private void handleCLEAROFFER(SOCGame ga, Connection c, final SOCClearOffer mes)
     {
+        if (ga.isTabletopPractice())
+            return;  // A tabletop withdrawal must carry its invitation generation.
         ga.takeMonitor();
 
         try
@@ -1545,6 +1709,8 @@ public class SOCGameMessageHandler
      */
     private void handleREJECTOFFER(final SOCGame ga, final Connection c, final SOCRejectOffer mes)
     {
+        if (ga.isTabletopPractice())
+            return;  // A tabletop reply must carry its invitation generation.
         SOCPlayer player = ga.getPlayer(c.getData());
         if (player == null)
             return;
@@ -1572,6 +1738,8 @@ public class SOCGameMessageHandler
     private void handleACCEPTOFFER
         (final SOCGame ga, final Connection c, final SOCAcceptOffer mes)
     {
+        if (ga.isTabletopPractice())
+            return;  // A seat-only legacy accept cannot settle a tabletop invitation.
         SOCPlayer player = ga.getPlayer(c.getData());
         if (player == null)
             return;
@@ -1600,47 +1768,9 @@ public class SOCGameMessageHandler
         (final SOCGame ga, final int offeringNumber, final int acceptingNumber, final Connection c)
     {
         ga.takeMonitor();
-
         try
         {
-            final String gaName = ga.getName();
-
-            if (ga.canMakeTrade(offeringNumber, acceptingNumber))
-            {
-                ga.makeTrade(offeringNumber, acceptingNumber);
-                handler.reportTrade(ga, offeringNumber, acceptingNumber);
-
-                /**
-                 * clear all offers
-                 */
-                for (int i = 0; i < ga.maxPlayers; i++)
-                    ga.getPlayer(i).setCurrentOffer(null);
-
-                try
-                {
-                    srv.gameList.takeMonitorForGame(gaName);
-                    if (ga.clientVersionLowest >= SOCClearOffer.VERSION_FOR_CLEAR_ALL)
-                    {
-                        srv.messageToGameWithMon(gaName, true, new SOCClearOffer(gaName, -1));
-                    } else {
-                        for (int i = 0; i < ga.maxPlayers; i++)
-                            srv.messageToGameWithMon(gaName, false, new SOCClearOffer(gaName, i));
-
-                        if (srv.isRecordGameEventsActive())
-                            srv.recordGameEvent(gaName, new SOCClearOffer(gaName, -1));
-                    }
-                } finally {
-                    srv.gameList.releaseMonitorForGame(gaName);
-                }
-            } else {
-                if (c.getVersion() >= SOCRejectOffer.VERSION_FOR_REPLY_REASONS)
-                    srv.messageToPlayer
-                        (c, gaName, acceptingNumber, new SOCRejectOffer
-                            (gaName, acceptingNumber, SOCRejectOffer.REASON_CANNOT_MAKE_TRADE));
-                else
-                    srv.messageToPlayerKeyed
-                        (c, gaName, acceptingNumber, "reply.common.trade.cannot_make");  // "You can't make that trade."
-            }
+            executeTradeLocked(ga, offeringNumber, acceptingNumber, c);
         }
         catch (Exception e)
         {
@@ -1650,6 +1780,45 @@ public class SOCGameMessageHandler
         {
             ga.releaseMonitor();
         }
+    }
+
+    private boolean executeTradeLocked
+        (final SOCGame ga, final int offeringNumber, final int acceptingNumber, final Connection c)
+    {
+        final String gaName = ga.getName();
+        if (!ga.canMakeTrade(offeringNumber, acceptingNumber))
+        {
+            if (c.getVersion() >= SOCRejectOffer.VERSION_FOR_REPLY_REASONS)
+                srv.messageToPlayer(c, gaName, acceptingNumber, new SOCRejectOffer(
+                    gaName, acceptingNumber, SOCRejectOffer.REASON_CANNOT_MAKE_TRADE));
+            else
+                srv.messageToPlayerKeyed(c, gaName, acceptingNumber, "reply.common.trade.cannot_make");
+            return false;
+        }
+        ga.makeTrade(offeringNumber, acceptingNumber);
+        handler.reportTrade(ga, offeringNumber, acceptingNumber);
+
+        for (int i = 0; i < ga.maxPlayers; i++)
+            ga.getPlayer(i).setCurrentOffer(null);
+
+        srv.gameList.takeMonitorForGame(gaName);
+        try
+        {
+            if (ga.clientVersionLowest >= SOCClearOffer.VERSION_FOR_CLEAR_ALL)
+                srv.messageToGameWithMon(gaName, true, new SOCClearOffer(gaName, -1));
+            else
+            {
+                for (int i = 0; i < ga.maxPlayers; i++)
+                    srv.messageToGameWithMon(gaName, false, new SOCClearOffer(gaName, i));
+                if (srv.isRecordGameEventsActive())
+                    srv.recordGameEvent(gaName, new SOCClearOffer(gaName, -1));
+            }
+        }
+        finally
+        {
+            srv.gameList.releaseMonitorForGame(gaName);
+        }
+        return true;
     }
 
     /**
@@ -3162,13 +3331,15 @@ public class SOCGameMessageHandler
                                      // "{0} received {1,rsrcs} from the bank."
                         }
                         handler.sendGameState(ga);
-                    } else if (rsrcs.getTotal() != 2) {
-                        // reply with SOCSimpleRequest prompt to re-pick
+                    } else if (ga.isTabletopPractice() || (rsrcs.getTotal() != 2)) {
+                        // A typed pick can be unavailable even if its size is right.
+                        final int count = ga.getTabletopDiscoveryPickCount();
+                        handler.sendTabletopBankSnapshot(ga, c);
                         srv.messageToPlayerKeyed(c, gaName, pn, "action.card.discov.notlegal");
                             // "That is not a legal Year of Plenty pick."
                         srv.messageToPlayer(c, gaName, pn,
                             ((c.getVersion() >= SOCGameState.VERSION_FOR_GAME_STATE_AS_FIELD)
-                                ? new SOCSimpleRequest(gaName, pn, SOCSimpleRequest.PROMPT_PICK_RESOURCES, 2)
+                                ? new SOCSimpleRequest(gaName, pn, SOCSimpleRequest.PROMPT_PICK_RESOURCES, count)
                                 : new SOCGameState(gaName, SOCGame.WAITING_FOR_DISCOVERY)));
                     } else {
                         // catch-all; not sure why it failed, so don't send SOCSimpleRequest prompt

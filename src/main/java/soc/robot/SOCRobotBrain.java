@@ -1747,11 +1747,15 @@ public class SOCRobotBrain extends Thread
                         {
                             if (! (expectPLAY1) && (counter < 4000))
                             {
-                                waitingForGameState = true;
-                                expectPLAY1 = true;
-                                counter = 0;
-                                client.pickResources(game, decisionMaker.resourceChoices);
-                                pause(1500);
+                                final SOCResourceSet pick = discoveryPick();
+                                if (pick != null)
+                                {
+                                    waitingForGameState = true;
+                                    expectPLAY1 = true;
+                                    counter = 0;
+                                    client.pickResources(game, pick);
+                                    pause(1500);
+                                }
                             }
                         }
                     }
@@ -2000,6 +2004,19 @@ public class SOCRobotBrain extends Thread
                             switch (rqMes.getRequestType())
                             {
                             case SOCSimpleRequest.PROMPT_PICK_RESOURCES:
+                                // A tabletop Discovery can be retried if an earlier pick was stale.
+                                if (game.isTabletopPractice() && (game.getGameState() == SOCGame.WAITING_FOR_DISCOVERY))
+                                {
+                                    final SOCResourceSet pick = discoveryPick();
+                                    if (pick != null)
+                                    {
+                                        counter = 0;
+                                        client.pickResources(game, pick);
+                                        waitingForGameState = true;
+                                        expectPLAY1 = true;
+                                    }
+                                    break;
+                                }
                                 // gold hex
                                 counter = 0;
                                 // try to make a plan if we don't have one
@@ -5070,6 +5087,46 @@ public class SOCRobotBrain extends Thread
     protected void discard(final int numDiscards)
     {
         client.discard(game, discardStrategy.discard(numDiscards, buildingPlan));
+    }
+
+    /** Keep the usual Discovery preference where possible, using only the published aggregate bank. */
+    private SOCResourceSet discoveryPick()
+    {
+        final SOCResourceSet preferred = decisionMaker.resourceChoices;
+        if (! game.isTabletopPractice())
+            return preferred;
+        if ((preferred != null) && game.isTabletopDiscoveryPick(preferred))
+            return preferred;
+
+        final int[] stock = game.getTabletopBankSnapshot();
+        if (stock == null)
+            return null;
+        int total = 0;
+        for (final int amount : stock)
+            total += amount;
+        if (total == 0)
+            return null;
+
+        int needed = Math.min(2, total);
+        final SOCResourceSet choice = new SOCResourceSet();
+        if (preferred != null)
+        {
+            for (int i = 0; (i < stock.length) && (needed > 0); ++i)
+            {
+                final int type = i + SOCResourceConstants.CLAY;
+                final int take = Math.min(needed, Math.min(stock[i], preferred.getAmount(type)));
+                choice.add(take, type);
+                stock[i] -= take;
+                needed -= take;
+            }
+        }
+        for (int i = 0; (i < stock.length) && (needed > 0); ++i)
+        {
+            final int take = Math.min(needed, stock[i]);
+            choice.add(take, i + SOCResourceConstants.CLAY);
+            needed -= take;
+        }
+        return choice;
     }
 
     /**
