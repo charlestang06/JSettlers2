@@ -4,6 +4,7 @@ package soc.web;
 import static soc.game.SOCResourceConstants.ORE;
 import static soc.game.SOCResourceConstants.UNKNOWN;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -35,12 +36,12 @@ public final class WebSeatRobberyTest {
             StringConnection[] peers = new StringConnection[NAMES.length];
             for (int seat = 0; seat < NAMES.length; ++seat) {
                 FutureTask<StringConnection> accept = new FutureTask<>(() -> (StringConnection) socket.accept());
-                Thread listener = new Thread(accept);
+                Thread listener = new Thread(accept, "web-robbery-fixture-accept");
                 listener.setDaemon(true);
                 listener.start();
                 clients[seat] = new WebSeat("web-robbery-fixture", ROOM, NAMES[seat], null);
                 peers[seat] = accept.get(5, TimeUnit.SECONDS);
-                peers[seat].readNext(); // client version
+                read(peers[seat]); // client version
                 receive(clients[seat], new SOCJoinGameAuth(ROOM));
                 for (int i = 0; i < NAMES.length; ++i)
                     receive(clients[seat], new SOCSitDown(ROOM, NAMES[i], i, i == 3));
@@ -66,7 +67,7 @@ public final class WebSeatRobberyTest {
             rejectSteal(clients[1], 3);
             rejectSteal(clients[0], 2);
             clients[0].action(Map.of("action", "steal", "seat", "3"));
-            SOCMessage answer = SOCMessage.toMsg(peers[0].readNext());
+            SOCMessage answer = SOCMessage.toMsg(read(peers[0]));
             check(answer instanceof SOCChoosePlayer && ((SOCChoosePlayer) answer).getChoice() == 3,
                     "the selected victim did not reach the ordinary JSettlers protocol");
 
@@ -127,6 +128,14 @@ public final class WebSeatRobberyTest {
         }
     }
 
+    private static String read(StringConnection peer) throws Exception {
+        FutureTask<String> read = new FutureTask<>(peer::readNext);
+        Thread reader = new Thread(read, "web-robbery-fixture-read");
+        reader.setDaemon(true);
+        reader.start();
+        return read.get(5, TimeUnit.SECONDS);
+    }
+
     private static void receive(WebSeat client, SOCMessage message) {
         SOCMessage wire = SOCMessage.toMsg(message.toCmd());
         check(wire != null, "message did not survive the production codec");
@@ -144,7 +153,7 @@ public final class WebSeatRobberyTest {
 
     private static List<Map<?, ?>> robberies(WebSeat client) {
         List<?> feed = (List<?>) snapshot(client).get("activity");
-        java.util.ArrayList<Map<?, ?>> robberies = new java.util.ArrayList<>();
+        List<Map<?, ?>> robberies = new ArrayList<>();
         for (Object event : feed) {
             Map<?, ?> item = (Map<?, ?>) event;
             if ("robbery".equals(item.get("kind"))) robberies.add(item);
