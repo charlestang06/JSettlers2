@@ -722,7 +722,8 @@ function positionTradeReviews() {
   for (const panel of [$('trades'), $('tabletop-market')]) {
     const aboveBoard = tradeOnPhone.matches || (!tradeBesideBoard.matches && !panel.hidden && !composer.hidden);
     const parent = tradeBesideBoard.matches ? document.querySelector('.sidebar') : aboveBoard ? stage.parentElement : stage;
-    if (panel.parentElement === parent) continue;
+    const beforeStage = panel.compareDocumentPosition(stage) & Node.DOCUMENT_POSITION_FOLLOWING;
+    if (panel.parentElement === parent && (!aboveBoard || beforeStage)) continue;
     const focus = panel.contains(document.activeElement) ? document.activeElement : null;
     if (aboveBoard) stage.before(panel);
     else parent.prepend(panel);
