@@ -1123,8 +1123,8 @@ body:has(#game:not([hidden])) .quiet { padding-block: 5px; }
   body:has(#game:not([hidden])) .header .header-actions { grid-column: 1 / -1; justify-self: end; }
 }
 @media (max-width: 360px) {
-  body:has(#tabletop-label:not([hidden])) .avatar { grid-row: 1; }
-  body:has(#tabletop-label:not([hidden])) .player-stats {
+  .player .avatar { grid-row: 1; }
+  .player .player-stats {
     grid-column: 1 / -1;
     justify-content: space-between;
     gap: 3px;
