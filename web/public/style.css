@@ -289,6 +289,18 @@ input::placeholder { color: #776e5d; }
 .turn-prompt span { font-size: .77rem; color: #4f5645; }
 .turn-actions { flex: none; display: flex; gap: 5px; }
 .turn-actions:empty { display: none; }
+.turn-strip:has(.robber-choice), .turn-actions:has(.robber-choice) { flex-wrap: wrap; }
+.turn-actions:has(.robber-choice) { max-width: 100%; }
+.turn-actions .robber-choice, .secondary.trade-partner-choice {
+  border-inline-start: 5px solid var(--seat);
+  background: color-mix(in srgb, var(--seat) 28%, var(--sand-light));
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.turn-actions .robber-choice:hover:not(:disabled), .secondary.trade-partner-choice:hover:not(:disabled),
+.secondary.trade-partner-choice[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--seat) 45%, var(--sand-light));
+}
 .turn-actions .primary { min-width: 103px; }
 
 .dock {
@@ -503,7 +515,7 @@ input::placeholder { color: #776e5d; }
 .step:hover:not(:disabled), .bank-option:hover:not(:disabled) { background: #cad2a6; }
 .partners { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .partner { display: flex; align-items: center; gap: 4px; font-size: .81rem; }
-.partner input { accent-color: #587346; }
+.partner input { accent-color: color-mix(in srgb, var(--seat) 72%, var(--ink)); }
 .bank-option { display: grid; justify-items: center; gap: 2px; width: 100%; background: #e4d6bb; color: #40523d; border: 1px solid var(--line); border-radius: 9px; padding: 6px 2px; font-size: .74rem; }
 .cost-list, .dev-list { display: grid; gap: 6px; }
 .cost-row, .dev-row { display: flex; align-items: center; justify-content: space-between; gap: 7px; border-top: 1px solid var(--line); padding: 7px 0; }
@@ -710,16 +722,18 @@ body:has(#game:not([hidden])) .quiet { padding-block: 5px; }
 }
 
 .trade-notices .partners { gap: 4px; }
-.trade-notices .partner {
+.partners .partner {
   border: 1px solid var(--line);
-  border-left: 4px solid var(--recipient-color);
+  border-inline-start: 5px solid var(--seat);
+  background: color-mix(in srgb, var(--seat) 12%, var(--sand-light));
+  color: var(--ink);
   border-radius: 6px;
   padding: 2px 6px;
   font-size: .72rem;
   cursor: pointer;
 }
-.trade-notices .partner:has(:checked) {
-  background: color-mix(in srgb, var(--recipient-color) 20%, var(--sand));
+.partners .partner:has(:checked) {
+  background: color-mix(in srgb, var(--seat) 45%, var(--sand-light));
 }
 .trade-notices .partner input { margin: 0; }
 
@@ -841,7 +855,7 @@ body:has(#game:not([hidden])) .quiet { padding-block: 5px; }
 .tabletop-reply[data-kind="counter"] { border-color: #606c38; }
 .tabletop-reply-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 6px; }
 .tabletop-reply-top strong {
-  border-inline-start: 3px solid var(--seller);
+  border-inline-start: 3px solid var(--seat);
   padding-inline-start: 5px;
   font-size: .8rem;
   overflow-wrap: anywhere;
