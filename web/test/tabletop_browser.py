@@ -250,7 +250,44 @@ def one(resource, count=1):
     return [count if i == resource else 0 for i in range(5)]
 
 
-def verify_trade(seats, owner):
+def verify_phone_trade_layout(browser, buyer, give, get, seller):
+    # Start at phone width with an actual open-market snapshot. Resizing a
+    # desktop page would bypass the direct-load placement path.
+    state = buyer.state()
+    with browser.new_context(viewport={"width": 320, "height": 568}) as context:
+        page = context.new_page()
+        page.add_init_script("sessionStorage.setItem('jsettlersSeat', 'phone-layout-fixture');")
+        page.route("**/api/state", lambda route: route.fulfill(json=state))
+        page.goto(buyer.url)
+        review = page.locator(".play-area > #tabletop-market")
+        stage = page.locator(".play-area > .stage")
+        end = page.get_by_role("button", name="End turn", exact=True)
+        expect(review).to_be_visible()
+        offer_box, board_box = review.bounding_box(), stage.bounding_box()
+        assert offer_box["y"] + offer_box["height"] <= board_box["y"] + 2
+        assert abs(offer_box["x"] + offer_box["width"] - board_box["x"] - board_box["width"]) <= 2
+        expect(end).to_be_disabled()
+
+        state.update(market=None, offers=[], lastMarket=None)
+        expect(review).to_be_hidden()
+        page.get_by_role("button", name="Offer trade", exact=True).click()
+        composer = page.locator(".play-area > #trade-composer")
+        composer.get_by_role("button", name=f"Add {RESOURCES[give]} · You give", exact=True).click()
+        composer.get_by_role("button", name=f"Add {RESOURCES[get]} · You get", exact=True).click()
+        composer.get_by_role("checkbox", name=seller, exact=True).check()
+        send = composer.get_by_role("button", name="Send offer", exact=True)
+        expect(send).to_be_enabled()
+        board_box, draft_box, send_box = stage.bounding_box(), composer.bounding_box(), send.bounding_box()
+        assert abs(draft_box["x"] - board_box["x"]) <= 2
+        assert draft_box["y"] >= board_box["y"] + board_box["height"] - 2
+        for axis, size in (("x", "width"), ("y", "height")):
+            assert draft_box[axis] <= send_box[axis]
+            assert send_box[axis] + send_box[size] <= draft_box[axis] + draft_box[size] + 1
+        assert composer.evaluate("node => node.scrollHeight <= node.clientHeight + 1")
+        expect(end).to_be_disabled()
+
+
+def verify_trade(browser, seats, owner):
     hands, bank = wallets(seats)
     buyer = seats[owner]
     seller_i, give, get, changed, requested = trade_terms(hands, owner)
@@ -273,6 +310,7 @@ def verify_trade(seats, owner):
     bystander.click(bystander.button("Decline"))
     accepted = market(buyer, ready=True)
     assert accepted["choices"][0]["kind"] == "willing"
+    verify_phone_trade_layout(browser, buyer, give, get, seller.name)
     confirm_button = buyer.button(f"Trade with {seller.name}")
     expect(confirm_button).to_be_enabled()
     old_listener = confirm_button.element_handle()
@@ -402,7 +440,7 @@ def main():
                 wallets(seats, False)
                 expect(seats[owner].page.locator("#tabletop-bank")).to_be_hidden()
             else:
-                verify_trade(seats, owner)
+                verify_trade(browser, seats, owner)
                 verify_shortage(browser, seats[owner])
             assert not errors, errors
         finally:
