@@ -38,6 +38,22 @@ fi
 verify "$jar"
 
 classpath="$jar${JSETTLERS_EXTRA_CLASSPATH:+:$JSETTLERS_EXTRA_CLASSPATH}"
+tabletop=false
+java_options=()
+app_options=()
+for arg in "$@"; do
+    case "$arg" in
+        --tabletop|-Djsettlers.tabletopPractice=true) tabletop=true ;;
+        --smoke) app_options+=(--smoke) ;;
+        *) java_options+=("$arg") ;;
+    esac
+done
+if [[ "$tabletop" == true ]]; then
+    overlay="$build/tabletop.jar"
+    "${CATAN_PYTHON:-python3}" "$web/../tabletop/build-overlay.py" "$jar" "$overlay"
+    classpath="$overlay:$classpath"
+    java_options+=(-Djsettlers.tabletopPractice=true)
+fi
 javac --release 11 -encoding UTF-8 -cp "$classpath" -d "$build/classes" "$web"/java/soc/web/*.java
 
 exec java -Djsettlers.web.assets="$web/public" \
@@ -45,4 +61,5 @@ exec java -Djsettlers.web.assets="$web/public" \
     -Djsettlers.web.port="${JSETTLERS_WEB_PORT:-8765}" \
     -Djsettlers.web.open="${JSETTLERS_WEB_OPEN:-true}" \
     -Djsettlers.bots.start3p="${JSETTLERS_BOTS:-}" \
-    "$@" -cp "$build/classes:$classpath" soc.web.WebServer
+    "${java_options[@]+"${java_options[@]}"}" -cp "$build/classes:$classpath" soc.web.WebServer \
+    "${app_options[@]+"${app_options[@]}"}"

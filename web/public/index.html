@@ -12,7 +12,7 @@
 <body>
   <header class="header">
     <div class="brand"><span class="brand-mark" aria-hidden="true"></span><span>JSettlers</span></div>
-    <div id="game-meta" class="game-meta" hidden><span id="round-label"></span><span id="room-label"></span></div>
+    <div id="game-meta" class="game-meta" hidden><span id="round-label"></span><span id="room-label"></span><span id="tabletop-label" hidden>Tabletop rules</span></div>
     <div class="header-actions">
       <button id="help" class="quiet" type="button">How to play</button>
       <button id="costs" class="quiet" type="button" hidden>Build costs</button>
@@ -62,6 +62,8 @@
         <section id="trades" class="trade-notices" aria-label="Trade" hidden></section>
         <div class="last-roll" title="Most recent dice total"><span class="mini-die" aria-hidden="true"></span><div><span class="sr-only">Last roll</span><strong id="last-roll">—</strong></div></div>
       </div>
+      <section id="tabletop-market" class="tabletop-market" aria-label="Tabletop trade" hidden></section>
+      <p id="tabletop-announcement" class="sr-only" role="status"></p>
       <div class="turn-strip">
         <div id="turn-prompt" class="turn-prompt" aria-live="polite"></div>
         <div id="turn-actions" class="turn-actions"></div>
@@ -82,6 +84,7 @@
         <h2 class="sr-only">Players</h2>
         <div id="players" class="players"></div>
         <div id="deck" class="deck"></div>
+        <section id="tabletop-bank" class="tabletop-bank" aria-label="Resource bank" hidden></section>
       </section>
       <section class="activity">
         <div class="activity-tabs" aria-label="Game feed">

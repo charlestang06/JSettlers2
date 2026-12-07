@@ -1873,6 +1873,19 @@ import javax.swing.UIManager;
     private volatile long displayedTabletopOffer;
     private volatile long composedTabletopCounter;
 
+    private boolean canSubmitTabletopReply(long generation)
+    {
+        return generation > 0 && !messageSender.tabletopAnswered(game, generation,
+            playerInterface.getClientPlayerNumber());
+    }
+
+    /** A public response, including a timed decline, ends this seller's offer and counter draft. */
+    void dismissTabletopResponse(long generation)
+    {
+        if (displayedTabletopOffer == generation)
+            clearOffer(false);
+    }
+
     /**
      * Handle a click on the trade offer Accept button. Check if player can accept the offer,
      * given their resources. If not, print a message and return. Otherwise:
@@ -1902,7 +1915,7 @@ import javax.swing.UIManager;
         if (game.isTabletopPractice())
         {
             long generation = displayedTabletopOffer;
-            if (generation > 0)
+            if (canSubmitTabletopReply(generation))
                 messageSender.sendTabletopTrade(game, SOCTabletopTrade.accept(game.getName(), generation));
         } else {
             client.getGameMessageSender().acceptOffer(game, playerNumber);
@@ -1979,7 +1992,7 @@ import javax.swing.UIManager;
             if (game.isTabletopPractice())
             {
                 long generation = composedTabletopCounter;
-                if (generation > 0)
+                if (canSubmitTabletopReply(generation))
                     messageSender.sendTabletopTrade(game, SOCTabletopTrade.counter(
                         game.getName(), generation, giveSet, getSet));
                 offerPanel.setVisible(false);
@@ -3177,7 +3190,15 @@ import javax.swing.UIManager;
                     {
                         messagePanel.setVisible(false);
                         if (game.isTabletopPractice())
+                        {
                             displayedTabletopOffer = messageSender.tabletopGeneration(game, currentOffer);
+                            if (messageSender.tabletopAnswered(game, displayedTabletopOffer,
+                                playerInterface.getClientPlayerNumber()))
+                            {
+                                clearOffer(false);
+                                return;
+                            }
+                        }
                         offerPanel.setTradeOffer(currentOffer);
                         offerPanel.setVisible(true);
                         if (offerHidesControls)
@@ -3244,7 +3265,7 @@ import javax.swing.UIManager;
         if (game.isTabletopPractice())
         {
             long generation = displayedTabletopOffer;
-            if (generation > 0)
+            if (canSubmitTabletopReply(generation))
                 messageSender.sendTabletopTrade(game, SOCTabletopTrade.decline(game.getName(), generation));
         } else {
             messageSender.rejectOffer(game);

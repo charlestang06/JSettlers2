@@ -4005,8 +4005,12 @@ public class SOCPlayerInterface extends JFrame
             for (int index = 0; index < state.getReplies().size(); ++index)
             {
                 SOCTabletopTrade.Reply reply = state.getReplies().get(index);
-                if (reply.getKind().equals("pending") || (prior != null && prior.getGeneration() == state.getGeneration()
-                    && !prior.getReplies().get(index).getKind().equals("pending")))
+                if (reply.getKind().equals("pending"))
+                    continue;
+                if (reply.getSeat() == getClientPlayerNumber())
+                    hands[state.getOwner()].dismissTabletopResponse(state.getGeneration());
+                if (prior != null && prior.getGeneration() == state.getGeneration()
+                    && !prior.getReplies().get(index).getKind().equals("pending"))
                     continue;
                 String seller = game.getPlayer(reply.getSeat()).getName();
                 if (seller == null)

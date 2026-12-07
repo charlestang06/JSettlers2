@@ -507,6 +507,8 @@ public class SOCRobotClient extends SOCDisplaylessPlayerClient
     public SOCRobotBrain createBrain
         (final SOCRobotParameters params, final SOCGame ga, final CappedQueue<SOCMessage> mq)
     {
+        if ((getClass() == SOCRobotClient.class) && ga.isTabletopPractice())
+            return new SOCTabletopRobotBrain(this, params, ga, mq);
         return new SOCRobotBrain(this, params, ga, mq);
     }
 
@@ -723,6 +725,12 @@ public class SOCRobotClient extends SOCDisplaylessPlayerClient
 
             // These message types are handled entirely by SOCRobotBrain,
             // which will update game data and do any bot-specific tracking or actions needed:
+
+            case SOCMessage.TABLETOPTRADE:
+                if (robotBrains.get(((SOCTabletopTrade) mes).getGame()) instanceof SOCTabletopRobotBrain
+                    && ((SOCTabletopTrade) mes).isState())
+                    handlePutBrainQ(new SOCTabletopRobotBrain.MarketWake((SOCTabletopTrade) mes));
+                break;
 
             case SOCMessage.ACCEPTOFFER:
             case SOCMessage.BANKTRADE:     // added 2021-01-20 for v2.5.00

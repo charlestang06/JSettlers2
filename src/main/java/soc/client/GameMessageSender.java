@@ -115,6 +115,16 @@ import soc.message.SOCTabletopTrade;
         return state.getAudienceMask() == mask ? state.getGeneration() : 0;
     }
 
+    boolean tabletopAnswered(SOCGame game, long generation, int seat)
+    {
+        SOCTabletopTrade state = tabletopTrades.get(game);
+        if (state != null && state.getGeneration() == generation)
+            for (SOCTabletopTrade.Reply reply : state.getReplies())
+                if (reply.getSeat() == seat)
+                    return !"pending".equals(reply.getKind());
+        return false;
+    }
+
     GameMessageSender(final SOCPlayerClient client, Map<String, PlayerClientListener> clientListeners)
     {
         this.client = client;

@@ -39,6 +39,8 @@ final class WebSeat extends SOCDisplaylessPlayerClient implements AutoCloseable 
     private String error;
     private int errorId;
     private BoardView board;
+    private TabletopWire.Market tabletopMarket, tabletopClosure;
+    private long tabletopReplySent;
 
     WebSeat(String socket, String room, String name, TradeConfirmation trades) throws IOException {
         super(new ServerConnectInfo(socket, null), false);
@@ -88,6 +90,10 @@ final class WebSeat extends SOCDisplaylessPlayerClient implements AutoCloseable 
     }
 
     private void observe(SOCMessage message) {
+        if (TabletopWire.isMarket(message)) {
+            observeTabletop(TabletopWire.market(message));
+            return;
+        }
         switch (message.getType()) {
             case SOCMessage.GAMEMEMBERS:
                 joined = true;
@@ -113,7 +119,12 @@ final class WebSeat extends SOCDisplaylessPlayerClient implements AutoCloseable 
                 }
                 break;
             case SOCMessage.GAMESERVERTEXT:
-                log("system", "", ((SOCGameServerText) message).getText());
+                String text = ((SOCGameServerText) message).getText();
+                log("system", "", text);
+                if (trades == null && (text.startsWith("That tabletop ")
+                        || text.equals("Choose a trade or withdraw your offer first."))) {
+                    fail(text);
+                }
                 break;
             case SOCMessage.GAMETEXTMSG:
                 SOCGameTextMsg chat = (SOCGameTextMsg) message;
@@ -156,6 +167,23 @@ final class WebSeat extends SOCDisplaylessPlayerClient implements AutoCloseable 
         if (state != SOCGame.WAITING_FOR_ROB_CHOOSE_PLAYER && state != SOCGame.PLACING_ROBBER) victims = null;
     }
 
+    private void observeTabletop(TabletopWire.Market update) {
+        if (update == null || (tabletopClosure != null && update.id <= tabletopClosure.id)
+                || (tabletopMarket != null && update.id < tabletopMarket.id))
+            return;
+        if (update.open()) {
+            tabletopMarket = update;
+        } else {
+            tabletopMarket = null;
+            tabletopClosure = update;
+        }
+    }
+
+    private TabletopWire.Market liveTabletop(SOCGame game) {
+        return game.getGameState() == SOCGame.PLAY1 && tabletopMarket != null
+                && tabletopMarket.owner == game.getCurrentPlayerNumber() ? tabletopMarket : null;
+    }
+
     String playerName(int seat) {
         if (seat < 0) return "";
         String name = getGame(room).getPlayer(seat).getName();
@@ -178,6 +206,9 @@ final class WebSeat extends SOCDisplaylessPlayerClient implements AutoCloseable 
         check(connected && me != null, "Your seat is disconnected.");
         int seat = me.getPlayerNumber(), turn = game.getCurrentPlayerNumber(), state = game.getGameState();
         String phase = phase(game, me);
+        boolean tabletop = TabletopWire.enabled(game);
+        TabletopWire.Market market = tabletop ? liveTabletop(game) : null;
+        boolean choosing = market != null && market.owner == seat;
         List<Map<String, Object>> players = new ArrayList<>();
         for (SOCPlayer player : game.getPlayers()) {
             int number = player.getPlayerNumber();
@@ -191,16 +222,18 @@ final class WebSeat extends SOCDisplaylessPlayerClient implements AutoCloseable 
         List<Map<String, Object>> cards = new ArrayList<>();
         for (int type : DEV_TYPES) {
             int total = me.getInventory().getAmount(type);
-            if (total > 0) cards.add(object("type", type, "total", total, "play", canPlay(game, seat, type)));
+            if (total > 0) cards.add(object("type", type, "total", total, "play", !choosing && canPlay(game, seat, type)));
         }
         Map<String, Object> targets = new HashMap<>();
         if (board != null) {
             for (String type : PIECE_NAMES)
-                if (canPlace(game, me, type)) targets.put(type, positions(game, me, type));
+                if (!choosing && canPlace(game, me, type)) targets.put(type, positions(game, me, type));
             if ("robber".equals(phase)) targets.put("robber", positions(game, me, "robber"));
         }
         List<Map<String, Object>> offers = new ArrayList<>();
-        if (state == SOCGame.PLAY1) {
+        Map<String, Object> marketView = market == null ? null : tabletopOfferView(game, me, market);
+        if (marketView != null) offers.add(marketView);
+        if (!tabletop && state == SOCGame.PLAY1) {
             for (SOCPlayer player : game.getPlayers()) {
                 SOCTradeOffer offer = player.getCurrentOffer();
                 if (offer != null && (offer.getFrom() == seat || offer.getTo()[seat]))
@@ -218,12 +251,51 @@ final class WebSeat extends SOCDisplaylessPlayerClient implements AutoCloseable 
                 "starting", startRequested || state == SOCGame.READY, "winner", winner, "roll", lastRoll,
                 "hand", amounts(me.getResources()), "cards", cards, "deck", game.getNumDevCards(),
                 "rates", Arrays.stream(RESOURCES).map(resource -> rate(me, resource)).toArray(),
+                "tabletop", tabletop, "bank", tabletop ? TabletopWire.bank(game, RESOURCES) : null,
+                "plentyCount", tabletop ? TabletopWire.plentyCount(game) : 2,
+                "market", marketView, "lastMarket", tabletop ? tabletopClosureView() : null,
                 "supply", new int[] {me.getNumPieces(0), me.getNumPieces(1), me.getNumPieces(2)},
-                "canBuy", "play".equals(phase) && game.couldBuyDevCard(seat),
+                "canBuy", !choosing && "play".equals(phase) && game.couldBuyDevCard(seat),
                 "targets", targets, "offers", offers, "discard", discard, "victims", victims,
                 "board", board == null ? null : board.geometry(),
                 "robber", game.getBoard().getRobberHex(), "pieces", BoardView.pieces(game),
                 "rollCounts", rolls.clone(), "activity", new ArrayList<>(activity), "error", error, "errorId", errorId);
+    }
+
+    private Map<String, Object> tabletopOfferView(SOCGame game, SOCPlayer me, TabletopWire.Market market) {
+        int seat = me.getPlayerNumber();
+        TabletopWire.Reply mine = market.reply(seat);
+        boolean[] to = new boolean[game.maxPlayers], declines = new boolean[game.maxPlayers];
+        List<Map<String, Object>> replies = new ArrayList<>(), choices = new ArrayList<>();
+        for (TabletopWire.Reply reply : market.replies) {
+            to[reply.seat] = true;
+            declines[reply.seat] = "declined".equals(reply.kind);
+            Map<String, Object> view = object("id", wireId(reply.id), "seat", reply.seat,
+                    "kind", reply.kind, "give", amounts(reply.give), "get", amounts(reply.get));
+            replies.add(view);
+            if (market.owner == seat && market.ready() && reply.payable() && me.getResources().contains(reply.give))
+                choices.add(view);
+        }
+        return object("id", wireId(market.id), "from", market.owner, "to", to,
+                "give", amounts(market.give), "get", amounts(market.get), "replies", replies, "choices", choices,
+                "ready", market.ready(), "next", market.next, "canRespond", canRespond(market, mine),
+                "accepted", mine != null && "willing".equals(mine.kind), "declined", declines[seat],
+                "declines", declines, "requiresConfirmation", true,
+                "affordable", mine != null && me.getResources().contains(market.get));
+    }
+
+    private boolean canRespond(TabletopWire.Market market, TabletopWire.Reply reply) {
+        return reply != null && "pending".equals(reply.kind) && tabletopReplySent != market.id;
+    }
+
+    private Map<String, Object> tabletopClosureView() {
+        return tabletopClosure == null ? null : object("id", wireId(tabletopClosure.id),
+                "from", tabletopClosure.owner, "outcome", tabletopClosure.outcome,
+                "choice", wireId(tabletopClosure.choice));
+    }
+
+    private static String wireId(long id) {
+        return id == 0 ? null : Long.toString(id);
     }
 
     private Map<String, Object> offerView(SOCGame game, SOCPlayer me, SOCTradeOffer offer) {
@@ -303,7 +375,8 @@ final class WebSeat extends SOCDisplaylessPlayerClient implements AutoCloseable 
         switch (card) {
             case SOCDevCardConstants.KNIGHT: return game.canPlayKnight(seat);
             case SOCDevCardConstants.ROADS: return game.canPlayRoadBuilding(seat);
-            case SOCDevCardConstants.DISC: return game.canPlayDiscovery(seat);
+            case SOCDevCardConstants.DISC:
+                return game.canPlayDiscovery(seat) && (!TabletopWire.enabled(game) || TabletopWire.plentyCount(game) > 0);
             case SOCDevCardConstants.MONO: return game.canPlayMonopoly(seat);
             default: return false;
         }
@@ -316,6 +389,11 @@ final class WebSeat extends SOCDisplaylessPlayerClient implements AutoCloseable 
         int seat = me.getPlayerNumber();
         String phase = phase(game, me);
         String action = input.getOrDefault("action", "");
+        boolean tabletop = TabletopWire.enabled(game);
+        TabletopWire.Market market = tabletop ? liveTabletop(game) : null;
+        if (market != null && market.owner == seat)
+            check(!List.of("end", "place", "cancel", "buy", "card", "bank", "offer").contains(action),
+                    "Choose a trade or withdraw your offer first.");
         switch (action) {
             case "roll":
                 check(game.canRollDice(seat), "You can’t roll right now.");
@@ -363,7 +441,8 @@ final class WebSeat extends SOCDisplaylessPlayerClient implements AutoCloseable 
                 break;
             case "plenty":
                 SOCResourceSet pick = resources(input.get("get"));
-                check("plenty".equals(phase) && pick.getTotal() == 2, "Choose two resources.");
+                check("plenty".equals(phase) && (tabletop ? TabletopWire.canPick(game, pick) : pick.getTotal() == 2),
+                        tabletop ? "Choose available cards from the bank." : "Choose two resources.");
                 pickResources(game, pick);
                 break;
             case "monopoly":
@@ -375,21 +454,33 @@ final class WebSeat extends SOCDisplaylessPlayerClient implements AutoCloseable 
                 SOCResourceSet give = resources(input.get("give"));
                 SOCResourceSet get = resources(input.get("get"));
                 check("play".equals(phase) && get.getTotal() == 1 && game.canMakeBankTrade(give, get)
-                        && distinct(give, get), "Check your cards and the trade rate.");
+                        && distinct(give, get) && (!tabletop || TabletopWire.bank(game, RESOURCES) != null),
+                        tabletop ? "Check the bank stock, your cards, and the trade rate."
+                                 : "Check your cards and the trade rate.");
                 bankTrade(game, give, get);
                 break;
             case "offer":
+                check(!tabletop || "play".equals(phase), "Only the active player can make an offer.");
                 offer(game, me, input);
                 break;
             case "accept": case "reject":
-                respond(game, me, input, "accept".equals(action));
+                if (tabletop) tabletopAction(me, market, action, input);
+                else respond(game, me, input, "accept".equals(action));
+                break;
+            case "counter":
+                check(tabletop, "Counter using the offer composer.");
+                tabletopAction(me, market, action, input);
                 break;
             case "confirm":
-                trades.confirm(room, nickname, Long.parseLong(input.getOrDefault("id", "0")));
+                if (tabletop) tabletopAction(me, market, action, input);
+                else trades.confirm(room, nickname, Long.parseLong(input.getOrDefault("id", "0")));
                 break;
             case "withdraw":
-                check(me.getCurrentOffer() != null, "There’s no offer to withdraw.");
-                clearOffer(game);
+                if (tabletop) tabletopAction(me, market, action, input);
+                else {
+                    check(me.getCurrentOffer() != null, "There’s no offer to withdraw.");
+                    clearOffer(game);
+                }
                 break;
             case "chat":
                 String text = input.getOrDefault("text", "").strip();
@@ -399,6 +490,50 @@ final class WebSeat extends SOCDisplaylessPlayerClient implements AutoCloseable 
                 break;
             default: throw new IllegalArgumentException("Unknown action.");
         }
+    }
+
+    private void tabletopAction(SOCPlayer me, TabletopWire.Market market, String action, Map<String, String> input) {
+        check(market != null && wireId(market.id).equals(input.get("generation")),
+                "That offer has changed. Review the current terms.");
+        int seat = me.getPlayerNumber();
+        switch (action) {
+            case "confirm":
+                check(market.owner == seat && market.ready(), "Wait for all invited players to reply.");
+                for (TabletopWire.Reply reply : market.replies) {
+                    if (reply.payable() && wireId(reply.id).equals(input.get("id"))) {
+                        check(me.getResources().contains(reply.give), "You don’t have the cards for that price.");
+                        sendTabletop(TabletopWire.confirm(room, market, reply.id));
+                        return;
+                    }
+                }
+                throw new IllegalArgumentException("That price is no longer available.");
+            case "withdraw":
+                check(market.owner == seat, "Only the proposer can withdraw this offer.");
+                sendTabletop(TabletopWire.withdraw(room, market));
+                return;
+            case "accept":
+            case "reject":
+            case "counter":
+                check(canRespond(market, market.reply(seat)), "You can’t make another reply to this offer.");
+                if ("counter".equals(action)) {
+                    SOCResourceSet give = resources(input.get("give")), get = resources(input.get("get"));
+                    check(give.getTotal() > 0 && get.getTotal() > 0 && distinct(give, get)
+                            && me.getResources().contains(give), "Check the cards in your counteroffer.");
+                    sendTabletop(TabletopWire.counter(room, market, give, get));
+                } else {
+                    boolean accept = "accept".equals(action);
+                    check(!accept || me.getResources().contains(market.get), "You don’t have the requested cards.");
+                    sendTabletop(TabletopWire.respond(room, market, accept));
+                }
+                tabletopReplySent = market.id;
+                return;
+            default:
+                throw new IllegalArgumentException("Unknown tabletop action.");
+        }
+    }
+
+    private void sendTabletop(String command) {
+        check(put(command), "Your seat is disconnected.");
     }
 
     private void place(SOCGame game, SOCPlayer me, String type, int coordinate) {

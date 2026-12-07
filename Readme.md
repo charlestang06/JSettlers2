@@ -17,15 +17,19 @@ engine runs the game and accepts the standard JSettlers robot plugins.
 
 ## Four-player tabletop Practice
 
-The desktop Practice integration can use a finite bank of 19 cards per resource.
+Swing and browser Practice can use a finite bank of 19 cards per resource.
 For each invitation the turn owner can choose an accepted original price, pay a
 counteroffer, or withdraw. The server allows another invitation after the first
 one closes, with no per-turn quota. These rules apply to classic four-player
 local Practice games launched with `-Djsettlers.tabletopPractice=true`.
 
+Run `./web/play.sh --tabletop` to play these rules in your browser with stock
+robots or friends. The trade tray shows each seller’s reply and lets the turn
+owner select the exact price. Both clients show the remaining bank stock.
+
 The [Colonist RL Practice launcher](https://github.com/charlestang06/colonist-rl/tree/cytang/tabletop-practice/integrations/jsettlers)
 installs the patched server and matching robot clients. To build the overlay from
-this fork, use Python 3.11 or newer, a JDK (11 or newer), and the official
+this fork, use Python 3.9 or newer, a JDK (11 or newer), and the official
 [2.6.10 full JAR](https://github.com/jdmonin/JSettlers2/releases/tag/release-2.6.10).
 
 ```sh

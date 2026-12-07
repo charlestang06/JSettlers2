@@ -23,7 +23,10 @@ def git_paths(*args):
 
 def build(base_jar, output):
     with base_jar.open("rb") as source:
-        if hashlib.file_digest(source, "sha256").hexdigest() != JAR_SHA256:
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: source.read(1 << 20), b""):
+            digest.update(chunk)
+        if digest.hexdigest() != JAR_SHA256:
             raise SystemExit("The build requires the official JSettlers 2.6.10 full JAR.")
     changed = git_paths("diff", "--name-only", "--diff-filter=ACMRT", "-z", BASE)
     changed |= git_paths("ls-files", "--others", "--exclude-standard", "-z")
