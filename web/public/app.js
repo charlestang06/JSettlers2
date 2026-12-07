@@ -205,7 +205,7 @@ function acceptState(next) {
   const phaseChanged = state?.phase !== next.phase || state?.turn !== next.turn;
   if (phaseChanged) {
     placement = null;
-    if (['discard', 'plenty', 'monopoly', 'trade'].includes(dialog)) closeDialog();
+    if (['discard', 'plenty', 'monopoly', 'steal', 'trade'].includes(dialog)) closeDialog();
   }
   const key = JSON.stringify(next.board);
   if (next.board && key !== geometryKey) {
@@ -224,11 +224,20 @@ function acceptState(next) {
       renderDialog(true);
     }
   }
+  if (previous) {
+    const lastSeen = previous.activity.at(-1)?.id ?? 0;
+    const receipt = state.activity.findLast(event => event.kind === 'robbery' && event.involved && event.id > lastSeen);
+    if (receipt) notify([receipt.who, receipt.text].filter(Boolean).join(' '));
+  }
   if (state.errorId > lastError) {
     lastError = state.errorId;
     notify(state.error);
   }
   if (phaseChanged && ['discard', 'plenty', 'monopoly'].includes(state.phase)) openDialog(state.phase);
+  if (state.phase === 'steal' && state.victims?.some(Boolean)) {
+    if (phaseChanged || !previous?.victims?.some(Boolean)) openDialog('steal');
+    else if (dialog === 'steal' && JSON.stringify(previous.victims) !== JSON.stringify(state.victims)) renderDialog(true);
+  }
   render();
 }
 
@@ -366,8 +375,8 @@ function turnPrompt() {
     case 'free-road': return ['Place a free road', 'Choose a highlighted edge on the board.'];
     case 'place-road': case 'place-city': case 'place-settlement':
       return ['Place your ' + FORCED_PLACEMENT[state.phase], 'Choose a highlighted spot.'];
-    case 'robber': return ['Move the robber', 'Choose a different land tile to block its production.'];
-    case 'steal': return ['Choose a player to rob', 'Pick an eligible player next to the robber.'];
+    case 'robber': return ['Move the robber', 'Pick a land tile. If several opponents there have cards, you choose whom to rob.'];
+    case 'steal': return ['Choose a player to rob', 'Take one random resource from an opponent beside this tile.'];
     case 'discard': return ['Discard ' + state.discard + ' cards', 'A seven was rolled while you held more than seven cards.'];
     case 'plenty': return state.tabletop
       ? [state.plentyCount === 1 ? 'Choose one resource' : state.plentyCount === 2 ? 'Choose two resources' : 'Year of Plenty',
@@ -405,11 +414,7 @@ function renderTurn() {
       case 'place-road': case 'place-city': case 'place-settlement':
         return button('Cancel build', 'secondary', () => act('cancel', { type: FORCED_PLACEMENT[state.phase] }));
       case 'steal':
-        return group(...state.players.filter(player => state.victims?.[player.seat]).map(player => {
-          const choice = button(player.name, 'secondary robber-choice', () => act('steal', { seat: player.seat }));
-          choice.style.setProperty('--seat', SEAT_COLORS[player.seat]);
-          return focusKey(choice, 'steal-' + player.seat);
-        }));
+        return button('Choose player', 'primary', () => openDialog('steal'), !state.victims?.some(Boolean));
       case 'plenty': case 'monopoly': case 'discard':
         return button('Select cards', 'primary', () => openDialog(state.phase));
       case 'over': return button('Back to lobby', 'primary', () => act('leave'));
@@ -1065,6 +1070,7 @@ function openDialog(type, offer, moveFocus = true) {
   }
   renderDialog();
   if (!$('sheet').open) $('sheet').showModal();
+  if (type === 'steal') $('sheet-title').focus();
 }
 
 function closeDialog() {
@@ -1077,11 +1083,22 @@ function closeDialog() {
 function renderDialog(restoreFocus) {
   if (dialog === 'trade') return renderOffers(true);
   const titles = { development: 'Development cards', costs: 'Build costs', help: 'How to play',
-    discard: 'Discard resources', plenty: 'Year of Plenty', monopoly: 'Monopoly', leave: 'Leave this game?' };
+    discard: 'Discard resources', plenty: 'Year of Plenty', monopoly: 'Monopoly', steal: 'Choose a player to rob',
+    leave: 'Leave this game?' };
   setText('sheet-title', titles[dialog]);
   const content = $('sheet-content');
   const focus = restoreFocus ? document.activeElement?.dataset.focus : null;
   switch (dialog) {
+    case 'steal': {
+      const choices = element('div', 'robber-choices');
+      for (const player of state.players.filter(p => state.victims?.[p.seat])) {
+        const choice = button(player.name, 'secondary robber-choice', () => act('steal', { seat: player.seat }));
+        choice.style.setProperty('--seat', SEAT_COLORS[player.seat]);
+        choices.append(focusKey(choice, 'steal-' + player.seat));
+      }
+      content.replaceChildren(element('p', '', 'Choose whose hand to draw one random resource from.'), choices);
+      break;
+    }
     case 'discard': case 'plenty': content.replaceChildren(resourceDialog(dialog)); break;
     case 'monopoly': content.replaceChildren(monopolyDialog()); break;
     case 'development': content.replaceChildren(developmentDialog()); break;

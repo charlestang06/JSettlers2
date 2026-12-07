@@ -35,6 +35,7 @@ final class WebSeat extends SOCDisplaylessPlayerClient implements AutoCloseable 
     private int messageId, offerSequence, discard, lastRoll;
     private int[] scores;
     private boolean[] victims;
+    private int pendingRobber = -1;
     private boolean joined;
     private String error;
     private int errorId;
@@ -94,6 +95,7 @@ final class WebSeat extends SOCDisplaylessPlayerClient implements AutoCloseable 
             observeTabletop(TabletopWire.market(message));
             return;
         }
+        SOCGame game = getGame(room);
         switch (message.getType()) {
             case SOCMessage.GAMEMEMBERS:
                 joined = true;
@@ -141,8 +143,43 @@ final class WebSeat extends SOCDisplaylessPlayerClient implements AutoCloseable 
                 SOCPlayer me = getGame(room).getPlayer(nickname);
                 if (me != null && discarded.getPlayerNumber() == me.getPlayerNumber()) discard = 0;
                 break;
+            case SOCMessage.MOVEROBBER:
+                SOCMoveRobber movement = (SOCMoveRobber) message;
+                int mover = movement.getPlayerNumber();
+                if (!game.hasSeaBoard && movement.getCoordinates() > 0 && mover >= 0
+                        && mover < game.maxPlayers && mover == game.getCurrentPlayerNumber())
+                    pendingRobber = mover;
+                break;
+            case SOCMessage.ROBBERYRESULT:
+                SOCRobberyResult robbery = (SOCRobberyResult) message;
+                if (robbery.perpPN == pendingRobber) pendingRobber = -1;
+                victims = null;
+                int viewer = ownSeat(game);
+                String stolen = stolenCards(robbery, viewer, game.maxPlayers);
+                if (stolen != null) {
+                    log("robbery", playerName(robbery.perpPN),
+                            "stole " + stolen + " from " + playerName(robbery.victimPN) + ".",
+                            viewer == robbery.perpPN || viewer == robbery.victimPN);
+                }
+                break;
+            case SOCMessage.GAMESTATE:
+                if (pendingRobber >= 0) {
+                    // The classic server sends a theft result before the next state,
+                    // or enters a victim-choice state if two or more players are eligible.
+                    int state = game.getGameState();
+                    if (state == SOCGame.PLAY1 || state == SOCGame.ROLL_OR_CARD) {
+                        log("robbery", playerName(pendingRobber), "did not steal a card.",
+                                ownSeat(game) == pendingRobber);
+                    }
+                    pendingRobber = -1;
+                }
+                break;
             case SOCMessage.CHOOSEPLAYERREQUEST:
-                victims = ((SOCChoosePlayerRequest) message).getChoices();
+                boolean[] choices = ((SOCChoosePlayerRequest) message).getChoices();
+                if (game.getGameState() == SOCGame.WAITING_FOR_ROB_CHOOSE_PLAYER
+                        && game.getCurrentPlayerNumber() == ownSeat(game)
+                        && choices != null && choices.length == game.maxPlayers)
+                    victims = choices.clone();
                 break;
             case SOCMessage.MAKEOFFER:
                 offerVersions[((SOCMakeOffer) message).getOffer().getFrom()] = ++offerSequence;
@@ -162,9 +199,9 @@ final class WebSeat extends SOCDisplaylessPlayerClient implements AutoCloseable 
             default:
                 break;
         }
-        int state = getGame(room).getGameState();
+        int state = game.getGameState();
         if (state != SOCGame.WAITING_FOR_DISCARDS && state != SOCGame.ROLL_OR_CARD) discard = 0;
-        if (state != SOCGame.WAITING_FOR_ROB_CHOOSE_PLAYER && state != SOCGame.PLACING_ROBBER) victims = null;
+        if (state != SOCGame.WAITING_FOR_ROB_CHOOSE_PLAYER) victims = null;
     }
 
     private void observeTabletop(TabletopWire.Market update) {
@@ -190,9 +227,34 @@ final class WebSeat extends SOCDisplaylessPlayerClient implements AutoCloseable 
         return name == null ? "" : name;
     }
 
+    private int ownSeat(SOCGame game) {
+        SOCPlayer me = game.getPlayer(nickname);
+        return me == null ? -1 : me.getPlayerNumber();
+    }
+
     private void log(String kind, String who, String text) {
-        activity.add(object("id", ++messageId, "kind", kind, "who", who, "text", text));
+        log(kind, who, text, false);
+    }
+
+    private void log(String kind, String who, String text, boolean involved) {
+        Map<String, Object> event = object("id", ++messageId, "kind", kind, "who", who, "text", text);
+        if (involved) event.put("involved", true);
+        activity.add(event);
         if (activity.size() > 100) activity.remove();
+    }
+
+    static String stolenCards(SOCRobberyResult theft, int viewer, int seats) {
+        if (!theft.isGainLose || theft.amount != 1 || theft.resSet != null || theft.peType != null
+                || theft.perpPN < 0 || theft.perpPN >= seats || theft.victimPN < 0 || theft.victimPN >= seats
+                || theft.perpPN == theft.victimPN || theft.resType < SOCResourceConstants.CLAY
+                || theft.resType > SOCResourceConstants.UNKNOWN)
+            return null;
+        if ((viewer == theft.perpPN || viewer == theft.victimPN) && theft.resType != SOCResourceConstants.UNKNOWN) {
+            SOCResourceSet loot = new SOCResourceSet();
+            loot.add(1, theft.resType);
+            return describeResources(loot);
+        }
+        return "1 card";
     }
 
     private void fail(String message) {
@@ -256,7 +318,7 @@ final class WebSeat extends SOCDisplaylessPlayerClient implements AutoCloseable 
                 "market", marketView, "lastMarket", tabletop ? tabletopClosureView() : null,
                 "supply", new int[] {me.getNumPieces(0), me.getNumPieces(1), me.getNumPieces(2)},
                 "canBuy", !choosing && "play".equals(phase) && game.couldBuyDevCard(seat),
-                "targets", targets, "offers", offers, "discard", discard, "victims", victims,
+                "targets", targets, "offers", offers, "discard", discard, "victims", "steal".equals(phase) ? victims : null,
                 "board", board == null ? null : board.geometry(),
                 "robber", game.getBoard().getRobberHex(), "pieces", BoardView.pieces(game),
                 "rollCounts", rolls.clone(), "activity", new ArrayList<>(activity), "error", error, "errorId", errorId);
