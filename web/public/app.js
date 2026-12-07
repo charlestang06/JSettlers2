@@ -62,7 +62,7 @@ function rebuild(id, value, render) {
   if (focus) {
     const next = [...target.querySelectorAll('[data-focus]')].find(el => el.dataset.focus === focus);
     if (next && !next.disabled) next.focus({ preventScroll: true });
-    else if (id === 'tabletop-market') target.querySelector('h2')?.focus({ preventScroll: true });
+    else if (id === 'tabletop-market' || id === 'trade-composer') target.querySelector('h2')?.focus({ preventScroll: true });
   }
 }
 
@@ -150,7 +150,7 @@ async function enter(event) {
 }
 
 async function act(action, data = {}) {
-  if (!token || pending) return false;
+  if (!token || pending || (action === 'end' && endTurnBlocked())) return false;
   const currentToken = token;
   pending = true;
   try {
@@ -359,9 +359,10 @@ function turnPrompt() {
     case 'initial-settlement': return ['Place a settlement', 'Choose an intersection beside the resources you want to collect.'];
     case 'initial-road': return ['Place a road', 'Pick a highlighted edge connected to your settlement.'];
     case 'roll': return ['Your turn', 'Roll to see which tiles produce resources.'];
-    case 'play': return ownsTabletopMarket()
-      ? ['Your offer', 'Finish the trade or withdraw to continue your turn.']
-      : ['Your turn', 'Build, trade, or end your turn.'];
+    case 'play':
+      if (dialog === 'trade') return ['Your turn', 'Send or close your trade draft.'];
+      if (endTurnBlocked()) return ['Your offer', 'Finish the trade or withdraw to continue your turn.'];
+      return ['Your turn', 'Build, trade, or end your turn.'];
     case 'free-road': return ['Place a free road', 'Choose a highlighted edge on the board.'];
     case 'place-road': case 'place-city': case 'place-settlement':
       return ['Place your ' + FORCED_PLACEMENT[state.phase], 'Choose a highlighted spot.'];
@@ -382,18 +383,23 @@ function turnPrompt() {
   }
 }
 
+function endTurnBlocked() {
+  const ownOffer = state.tabletop ? ownsTabletopMarket() : state.offers.some(offer => offer.from === state.seat);
+  return dialog === 'trade' || ownOffer || !!tabletopOperation;
+}
+
 function renderTurn() {
   const [title, description] = turnPrompt();
   rebuild('turn-prompt', [title, description], () => group(
     element('strong', '', title), description && element('span', '', description)));
   const current = player(state.turn);
   $('turn-prompt').style.setProperty('--turn-color', current ? SEAT_COLORS[current.seat] : '#7a896a');
-  const key = [state.phase, placement, state.victims, state.players.map(p => p.name), ownsTabletopMarket(), tabletopOperation?.action];
+  const key = [state.phase, placement, state.victims, state.players.map(p => p.name), endTurnBlocked()];
   rebuild('turn-actions', key, () => {
     if (placement) return button('Cancel', 'secondary', () => { placement = null; render(); });
     switch (state.phase) {
       case 'roll': return button('Roll dice', 'primary', () => act('roll'));
-      case 'play': return button('End turn', 'primary', () => act('end'), ownsTabletopMarket() || !!tabletopOperation);
+      case 'play': return button('End turn', 'secondary end-turn', () => act('end'), endTurnBlocked());
       case 'free-road':
         return button('Cancel road', 'secondary', () => act('cancel', { type: 'road' }));
       case 'place-road': case 'place-city': case 'place-settlement':
@@ -464,25 +470,13 @@ function renderHand() {
     }
     return group(...cards);
   });
-  const currentTrade = state.tabletop ? state.market : state.offers.length;
   const locked = ownsTabletopMarket() || !!tabletopOperation;
-  const available = [state.phase === 'play' || !!currentTrade, ...Object.keys(COSTS).map(type =>
-    !locked && (type === 'dev' ? state.canBuy : state.phase === 'play' && state.targets[type]?.length > 0))];
+  const choices = Object.keys(COSTS);
+  const available = choices.map(type =>
+    !locked && (type === 'dev' ? state.canBuy : state.phase === 'play' && state.targets[type]?.length > 0));
   rebuild('build', [available, placement, state.hand, state.supply, state.tabletop], () => {
-    const choices = ['trade', ...Object.keys(COSTS)];
     return group(...choices.map((type, i) => {
       const activation = event => {
-        if (type === 'trade') {
-          if (state.tabletop) return toggleTabletop();
-          if (dialog === 'trade') return closeDialog();
-          if (state.offers.length && $('trades').hidden) {
-            hiddenOfferKey = '';
-            return renderOffers();
-          }
-          if (state.phase === 'play') return openDialog('trade');
-          hiddenOfferKey = hiddenOfferKey ? '' : offerKey();
-          return renderOffers();
-        }
         if (type === 'dev') return act('buy');
         placement = placement === type ? null : type;
         render();
@@ -490,16 +484,11 @@ function renderHand() {
       };
       const node = focusKey(button('', 'build-action', activation, !available[i]), type);
       node.append(icon(type, '#34584b', 27), element('span', '', LABELS[type]));
-      if (type === 'trade') {
-        const panel = state.tabletop ? 'tabletop-market' : 'trades';
-        node.setAttribute('aria-expanded', String(!$(panel).hidden));
-        node.setAttribute('aria-controls', panel);
-      }
       if (type === 'dev') node.setAttribute('aria-label', 'Buy development card');
       if (['road', 'settlement', 'city'].includes(type)) node.setAttribute('aria-pressed', String(placement === type));
       if (COSTS[type]) node.title = LABELS[type] + ' costs ' + textResources(COSTS[type]);
-      if (type !== 'trade' && type !== 'dev')
-        node.append(element('small', 'piece-count', String(state.supply[i - 1])));
+      if (type !== 'dev')
+        node.append(element('small', 'piece-count', String(state.supply[i])));
       return node;
     }));
   });
@@ -680,23 +669,69 @@ async function submitTabletop(action, data) {
   if (dialog === 'plenty') renderDialog(true);
 }
 
-function toggleTabletop() {
-  if (dialog === 'trade' || (!$('tabletop-market').hidden && state.market)) return dismissTabletop();
-  if (state.market) {
-    hiddenOfferKey = '';
-    renderTabletop();
-    $('tabletop-market').querySelector('h2')?.focus();
-  } else if (state.phase === 'play') openDialog('trade');
+function updateTradeLauncher() {
+  const button = $('trade-launch');
+  const hasOffer = state.tabletop ? !!state.market : state.offers.length > 0;
+  const composing = dialog === 'trade';
+  button.hidden = state.phase !== 'play' && !hasOffer && !composing;
+  const viewOffer = hasOffer && !composing && (state.tabletop || state.phase !== 'play');
+  setText('trade-launch', composing ? 'Edit trade' : viewOffer ? 'View offer' : 'Offer trade');
+  const panel = $(viewOffer ? (state.tabletop ? 'tabletop-market' : 'trades') : 'trade-composer');
+  button.setAttribute('aria-controls', panel.id);
+  button.setAttribute('aria-expanded', String(!panel.hidden));
 }
 
-function dismissTabletop() {
-  if (dialog === 'trade') closeDialog();
-  else {
-    hiddenOfferKey = state.market?.id ?? followedMarket?.id ?? '';
-    renderTabletop();
-  }
-  $('build').querySelector('[data-focus="trade"]:not(:disabled)')?.focus({ preventScroll: true });
+function focusComposer() {
+  $('trade-composer').querySelector('h2, button:not(:disabled)')?.focus();
 }
+
+$('trade-launch').addEventListener('click', () => {
+  if (dialog === 'trade') return focusComposer();
+  if (state.tabletop ? state.market : state.phase !== 'play' && state.offers.length) {
+    hiddenOfferKey = '';
+    renderOffers();
+    const panel = $(state.tabletop ? 'tabletop-market' : 'trades');
+    panel.querySelector('h2, button:not(:disabled)')?.focus();
+  } else if (state.phase === 'play') openDialog('trade');
+});
+
+function closeComposer() {
+  closeDialog();
+  $('trade-launch').focus({ preventScroll: true });
+}
+
+function dismissTabletopMarket() {
+  hiddenOfferKey = state.market?.id ?? followedMarket?.id ?? '';
+  renderTabletop();
+  $('trade-launch').focus({ preventScroll: true });
+}
+
+// A narrow counter draft needs room for both the original and the editable price.
+const tradeBesideBoard = window.matchMedia('(min-width: 850px)');
+const tradeOnPhone = window.matchMedia('(max-width: 670px)');
+function positionTradeReviews() {
+  const stage = document.querySelector('.stage');
+  const composer = $('trade-composer');
+  const composerParent = tradeOnPhone.matches ? stage.parentElement : stage;
+  if (composer.parentElement !== composerParent) {
+    const focus = composer.contains(document.activeElement) ? document.activeElement : null;
+    if (tradeOnPhone.matches) stage.after(composer);
+    else stage.append(composer);
+    focus?.focus({ preventScroll: true });
+  }
+  for (const panel of [$('trades'), $('tabletop-market')]) {
+    const aboveBoard = tradeOnPhone.matches || (!tradeBesideBoard.matches && !panel.hidden && !composer.hidden);
+    const parent = tradeBesideBoard.matches ? document.querySelector('.sidebar') : aboveBoard ? stage.parentElement : stage;
+    if (panel.parentElement === parent) continue;
+    const focus = panel.contains(document.activeElement) ? document.activeElement : null;
+    if (aboveBoard) stage.before(panel);
+    else parent.prepend(panel);
+    focus?.focus({ preventScroll: true });
+  }
+}
+tradeBesideBoard.addEventListener('change', positionTradeReviews);
+tradeOnPhone.addEventListener('change', positionTradeReviews);
+positionTradeReviews();
 
 function tabletopResource(index, count) {
   const chip = element('span', 'tabletop-resource');
@@ -726,8 +761,8 @@ function tabletopPriceFor(give, get, own, seller) {
 function tabletopMarketView(offer) {
   const own = offer.from === state.seat;
   const seller = offer.to[state.seat];
-  const owner = player(offer.from)?.name ?? 'Player';
   const original = tabletopPriceFor(offer.give, offer.get, own, seller);
+  original.classList.add('tabletop-original');
   const replies = element('ul', 'tabletop-replies');
   replies.setAttribute('aria-label', 'Seller replies');
   for (const reply of offer.replies) {
@@ -735,19 +770,21 @@ function tabletopMarketView(offer) {
     const choice = offer.choices.find(price => price.id === reply.id && price.seat === reply.seat);
     const row = element('li', 'tabletop-reply');
     row.dataset.kind = reply.kind;
+    row.style.setProperty('--seat', SEAT_COLORS[reply.seat]);
     const top = element('div', 'tabletop-reply-top');
     const label = element('strong', '', reply.seat === state.seat ? 'You' : name);
-    label.style.setProperty('--seller', SEAT_COLORS[reply.seat]);
     let status = { pending: 'Waiting', willing: 'Accepted original', counter: 'Counteroffer', declined: 'Declined' }[reply.kind];
     if (reply.seat === state.seat && reply.kind === 'pending' && !offer.canRespond) status = 'Waiting for publication';
     if (own && offer.ready && reply.id && !choice) status += canPay(reply.give) ? ' · Unavailable' : ' · You can’t pay';
     top.append(label, element('span', 'offer-status', status));
     row.append(top);
-    if (reply.id) row.append(tabletopPriceFor(reply.give, reply.get, own, reply.seat === state.seat));
+    if (reply.kind === 'counter')
+      row.append(tabletopPriceFor(reply.give, reply.get, own, reply.seat === state.seat));
     if (choice) {
-      const selection = focusKey(button('Trade with ' + name, 'primary',
+      const selection = focusKey(button('Trade', 'secondary trade-partner-choice tabletop-choice',
         () => submitTabletop('confirm', { generation: offer.id, id: choice.id }), !!tabletopOperation),
       'tabletop-choice-' + choice.id);
+      selection.append(element('span', 'sr-only', ' with ' + name));
       row.append(selection);
     }
     replies.append(row);
@@ -760,13 +797,11 @@ function tabletopMarketView(offer) {
         !offer.affordable || !!tabletopOperation), 'tabletop-accept'),
       focusKey(button('Decline', 'secondary', () => submitTabletop('reject', data), !!tabletopOperation), 'tabletop-decline'),
       focusKey(button('Counteroffer', 'secondary', () => openDialog('trade', offer),
-        !sum(state.hand) || !!tabletopOperation), 'tabletop-counter'));
+        !sum(state.hand) || !!tabletopOperation || (dialog === 'trade' && draft.generation === offer.id)), 'tabletop-counter'));
   }
-  const status = own ? (offer.ready ? (offer.choices.length ? 'Choose a price to complete the trade.' : 'No price is payable.')
-    : 'Waiting for replies before you can choose.') : (offer.canRespond && !offer.affordable
-    ? 'You don’t have the cards to accept the original.' : '');
-  return group(element('h3', 'tabletop-original', own ? 'Original offer' : owner + '’s original offer'),
-    original, status && element('p', 'offer-status', status), replies, actions);
+  const status = own && offer.ready && !offer.choices.length ? 'No price is payable.'
+    : offer.canRespond && !offer.affordable ? 'You don’t have the cards to accept the original.' : '';
+  return group(original, replies, status && element('p', 'offer-status', status), actions);
 }
 
 function tabletopBankTrade() {
@@ -775,20 +810,27 @@ function tabletopBankTrade() {
   const to = draft.bankTo ?? -1;
   const funded = i => !!bank && state.hand[i] >= state.rates[i] && bank.some((n, j) => j !== i && n > 0);
   const drawer = (label, pick, field, allowed, amount) => {
-    const section = element('fieldset', 'tabletop-bank-picker');
-    section.append(element('legend', '', label));
-    const cards = element('div', 'stock-counts');
+    const giving = field === 'bankFrom';
+    const section = element('fieldset', 'tabletop-resource-picker');
+    const rowLabel = element('span', 'tabletop-picker-label', label);
+    rowLabel.setAttribute('aria-hidden', 'true');
+    section.append(element('legend', 'sr-only', label), rowLabel);
+    const cards = element('div', 'tabletop-picker-cards');
     RESOURCE.forEach((name, i) => {
       const value = amount(i);
-      const card = focusKey(button('', 'bank-option', () => {
+      const card = focusKey(button('', 'tabletop-bank-choice', () => {
         draft[field] = i;
-        if (field === 'bankFrom' && draft.bankTo === i) draft.bankTo = null;
+        if (giving && draft.bankTo === i) draft.bankTo = null;
         renderTabletop();
       }, !allowed(i) || !!tabletopOperation), 'tabletop-' + field + '-' + i);
-      card.setAttribute('aria-label', (field === 'bankFrom' ? 'Give ' : 'Get ') + value + ' ' + name);
+      card.style.setProperty('--trade-resource', RESOURCE_COLORS[i]);
+      card.setAttribute('aria-label', (giving ? 'Give ' : 'Get ') + value + ' ' + name);
       card.setAttribute('aria-pressed', String(pick === i && allowed(i)));
-      card.append(tabletopResource(i, value));
-      if (field === 'bankTo' && bank) card.append(element('small', '', bank[i] + ' in bank'));
+      card.append(element('span', '', name), element('strong', '', String(value)));
+      if (!giving && bank) {
+        card.title = bank[i] + ' in bank';
+        card.setAttribute('aria-description', card.title);
+      }
       cards.append(card);
     });
     section.append(cards);
@@ -796,7 +838,7 @@ function tabletopBankTrade() {
   };
   const canGet = i => from >= 0 && funded(from) && i !== from && bank[i] > 0;
   const ready = to >= 0 && canGet(to);
-  const send = focusKey(button('Trade with bank', 'primary', () => {
+  const send = focusKey(button('Trade with bank', 'primary trade-send', () => {
     const give = blanks(), get = blanks();
     give[from] = state.rates[from];
     get[to] = 1;
@@ -804,8 +846,13 @@ function tabletopBankTrade() {
   }, !ready || !!tabletopOperation), 'tabletop-bank-send');
   const status = !bank ? 'Waiting for bank totals.'
     : !RESOURCE.some((_, i) => funded(i)) ? 'You have no available bank trade.' : '';
-  return group(drawer('You give', from, 'bankFrom', funded, i => state.rates[i]),
-    drawer('You get', to, 'bankTo', canGet, () => 1), status && element('p', 'offer-status', status), send);
+  const footer = element('div', 'tabletop-composer-footer');
+  if (status) footer.append(element('p', 'offer-status', status));
+  footer.append(send);
+  const composer = element('div', 'tabletop-composer');
+  composer.append(drawer('You give', from, 'bankFrom', funded, i => state.rates[i]),
+    drawer('You get', to, 'bankTo', canGet, () => 1), footer);
+  return composer;
 }
 
 function tabletopComposer(offer) {
@@ -813,26 +860,72 @@ function tabletopComposer(offer) {
   const counter = draft.mode === 'counter';
   const give = tradePicker('You give', draft.give, state.hand.map((count, i) => draft.get[i] ? 0 : count), 'give');
   const get = tradePicker('You get', draft.get, state.hand.map((_, i) => draft.give[i] ? 0 : 19), 'get');
-  const recipients = element('fieldset', 'partners');
-  recipients.append(element('legend', '', 'Send to'));
-  if (!counter) for (const p of state.players.filter(person => person.seat !== state.seat)) {
-    const label = element('label', 'partner');
-    label.style.setProperty('--recipient-color', SEAT_COLORS[p.seat]);
-    const input = focusKey(element('input'), 'tabletop-partner-' + p.seat);
-    input.type = 'checkbox';
-    input.checked = Boolean(draft.to & (1 << p.seat));
-    input.addEventListener('change', () => { draft.to ^= 1 << p.seat; renderTabletop(); });
-    label.append(input, document.createTextNode(p.name));
-    recipients.append(label);
+  const footer = element('div', 'tabletop-composer-footer');
+  if (!counter) {
+    const recipients = element('fieldset', 'partners tabletop-recipient-editor');
+    recipients.append(element('legend', 'sr-only', 'Send to'));
+    for (const p of state.players.filter(person => person.seat !== state.seat)) {
+      const label = element('label', 'partner');
+      label.style.setProperty('--seat', SEAT_COLORS[p.seat]);
+      label.title = p.name;
+      const input = focusKey(element('input'), 'tabletop-partner-' + p.seat);
+      input.type = 'checkbox';
+      input.checked = Boolean(draft.to & (1 << p.seat));
+      input.disabled = !!tabletopOperation;
+      input.addEventListener('change', () => { draft.to ^= 1 << p.seat; renderTabletop(); });
+      label.append(input, element('span', '', p.name));
+      recipients.append(label);
+    }
+    footer.append(recipients);
   }
   const unchanged = counter && offer && draft.give.every((n, i) => n === offer.get[i] && draft.get[i] === offer.give[i]);
   const ready = sum(draft.give) && sum(draft.get) && canPay(draft.give) && draft.to && !unchanged;
-  const send = focusKey(button(counter ? 'Send counteroffer' : 'Send offer', 'primary', () => {
+  const send = focusKey(button(counter ? 'Send counteroffer' : 'Send offer', 'primary trade-send', () => {
     const data = { give: draft.give.join(','), get: draft.get.join(',') };
     if (counter) submitTabletop('counter', { ...data, generation: draft.generation });
     else submitTabletop('offer', { ...data, to: draft.to });
   }, !ready || !!tabletopOperation), 'tabletop-send');
-  return group(give, get, !counter && recipients, unchanged && element('p', 'offer-status', 'Use Accept original for these terms.'), send);
+  if (unchanged) footer.append(element('p', 'offer-status', 'Use Accept original for these terms.'));
+  footer.append(send);
+  const composer = element('div', 'tabletop-composer');
+  composer.append(give, get, footer);
+  return composer;
+}
+
+function tradeHeading(caption) {
+  const heading = element('div', 'trade-heading');
+  const title = focusKey(element('h2', '', caption), 'tabletop-title');
+  title.tabIndex = -1;
+  heading.append(title);
+  return heading;
+}
+
+function renderTradeComposer(force, offer, working = '') {
+  const composer = $('trade-composer');
+  composer.hidden = dialog !== 'trade';
+  if (force || composer.hidden) memo.delete('trade-composer');
+  if (composer.hidden) return;
+  composer.className = state.tabletop ? 'tabletop-market' : 'trade-notices';
+  rebuild('trade-composer', [state.tabletop, draft, state.hand, state.bank, state.rates, state.players,
+    state.offers, working], () => {
+    const close = focusKey(button('Close', 'inline-close', closeComposer), 'compose-close');
+    if (!state.tabletop) return tradeDialog(element('div', 'trade-heading'), close);
+    const counter = draft.mode === 'counter';
+    const heading = tradeHeading(counter ? 'Counteroffer' : 'Offer trade');
+    if (!counter) {
+      const modes = element('div', 'tabletop-modes');
+      for (const [mode, label, name] of [['offer', 'Players', 'Player offer'], ['bank', 'Bank', 'Bank trade']]) {
+        const tab = focusKey(button(label, 'secondary', () => { draft.mode = mode; renderTabletop(); },
+          !!tabletopOperation), 'tabletop-tab-' + mode);
+        tab.setAttribute('aria-pressed', String(draft.mode === mode));
+        tab.setAttribute('aria-label', name);
+        modes.append(tab);
+      }
+      heading.append(modes);
+    }
+    heading.append(close);
+    return group(heading, tabletopComposer(offer), working && element('p', 'offer-status', working));
+  });
 }
 
 function renderTabletop(force = false) {
@@ -842,45 +935,32 @@ function renderTabletop(force = false) {
   const composing = dialog === 'trade';
   if (offer && offer.id !== hiddenOfferKey) followedMarket = offer;
   const closed = !offer && state.lastMarket?.id === followedMarket?.id ? state.lastMarket : null;
-  const showing = offer ?? closed;
+  const showing = offer ?? (!composing && closed);
   const outcome = closed && ({ settled: 'Trade completed.', cancelled: 'Offer withdrawn.',
     no_partner: 'No seller accepted.' }[closed.outcome] || 'Offer closed.');
   const working = tabletopOperation ? tabletopOperation.sent ? 'Waiting for the table to update…' : 'Sending…' : '';
-  panel.hidden = !composing && (!showing || showing.id === hiddenOfferKey);
+  panel.dataset.view = offer ? 'review' : 'receipt';
+  panel.hidden = !showing || showing.id === hiddenOfferKey;
   setText('tabletop-announcement', working || (!panel.hidden && (outcome || (offer?.canRespond
     ? (player(offer.from)?.name ?? 'Player') + ' offers a trade.'
     : ownsTabletopMarket() && offer.ready ? 'You can review the replies.' : ''))) || '');
+  renderTradeComposer(force, offer, working);
+  positionTradeReviews();
+  updateTradeLauncher();
   renderHand();
-  $('build').querySelector('[data-focus="trade"]')?.setAttribute('aria-expanded', String(!panel.hidden));
   if (panel.hidden || force) memo.delete('tabletop-market');
   if (panel.hidden) return;
-  rebuild('tabletop-market', [offer, closed, composing && draft, state.hand, state.bank, state.rates,
-    state.phase, state.players, tabletopOperation], () => {
-    const heading = element('div', 'trade-heading');
-    const title = focusKey(element('h2', '', composing && draft.mode === 'counter' ? 'Counteroffer' : 'Trade'), 'tabletop-title');
-    title.tabIndex = -1;
+  rebuild('tabletop-market', [offer, closed, composing, state.hand, state.phase, state.players, tabletopOperation], () => {
+    const caption = !offer ? outcome : ownsTabletopMarket() ? 'Original offer' : (player(offer.from)?.name ?? 'Player') + '’s offer';
+    const heading = tradeHeading(caption);
     const controls = element('div', 'tabletop-actions');
-    if (!composing && ownsTabletopMarket()) controls.append(focusKey(button('Withdraw offer', 'secondary',
+    if (ownsTabletopMarket()) controls.append(focusKey(button('Withdraw offer', 'secondary',
       () => submitTabletop('withdraw', { generation: offer.id }), !!tabletopOperation), 'tabletop-withdraw'));
-    controls.append(focusKey(button('Close', 'inline-close', dismissTabletop), 'tabletop-close'));
-    heading.append(title, controls);
-    const status = element('p', 'offer-status tabletop-status');
-    status.textContent = working;
-    if (composing) {
-      const modes = element('div', 'tabletop-modes');
-      if (draft.mode !== 'counter') for (const [mode, label] of [['offer', 'Player offer'], ['bank', 'Bank trade']]) {
-        const tab = focusKey(button(label, 'secondary', () => { draft.mode = mode; renderTabletop(); },
-          !!tabletopOperation), 'tabletop-tab-' + mode);
-        tab.setAttribute('aria-pressed', String(draft.mode === mode));
-        modes.append(tab);
-      }
-      return group(heading, modes, tabletopComposer(offer), status);
-    }
-    if (offer) return group(heading, tabletopMarketView(offer), status);
-    status.textContent = outcome;
-    const again = state.phase === 'play' && focusKey(button('New offer', 'primary',
-      () => openDialog('trade')), 'tabletop-new');
-    return group(heading, status, again);
+    if (closed && state.phase === 'play') controls.append(focusKey(button('New offer', 'secondary',
+      () => openDialog('trade')), 'tabletop-new'));
+    controls.append(focusKey(button('Close', 'inline-close', dismissTabletopMarket), 'tabletop-close'));
+    heading.append(controls);
+    return group(heading, offer && tabletopMarketView(offer), !composing && working && element('p', 'offer-status', working));
   });
 }
 
@@ -888,29 +968,20 @@ function renderOffers(force = false) {
   if (state.tabletop) return renderTabletop(force);
   $('tabletop-market').hidden = true;
   const box = $('trades');
-  const composing = dialog === 'trade';
-  const showingOffers = state.offers.length > 0 && offerKey() !== hiddenOfferKey;
-  box.hidden = !composing && !showingOffers;
+  box.hidden = !state.offers.length || offerKey() === hiddenOfferKey;
+  renderTradeComposer(force);
+  positionTradeReviews();
+  updateTradeLauncher();
   renderHand();
-  $('build').querySelector('[data-focus="trade"]')?.setAttribute('aria-expanded', String(!box.hidden));
-  if (box.hidden) {
-    memo.delete('trades');
-    return;
-  }
-  if (force) memo.delete('trades');
-  const draftKey = composing ? [draft, state.hand, state.rates] : null;
-  rebuild('trades', [composing, draftKey, state.offers, state.players.map(p => p.name), selectedOffer], () => {
+  if (force || box.hidden) memo.delete('trades');
+  if (box.hidden) return;
+  rebuild('trades', [state.offers, state.players.map(p => p.name), selectedOffer], () => {
     const heading = element('div', 'trade-heading');
     const hide = button('Close', 'inline-close', () => {
-      if (composing) closeDialog();
-      else {
-        hiddenOfferKey = offerKey();
-        renderOffers();
-      }
+      hiddenOfferKey = offerKey();
+      renderOffers();
+      $('trade-launch').focus({ preventScroll: true });
     });
-    if (composing) {
-      return tradeDialog(heading, hide);
-    }
     const offer = state.offers.find(offer => offer.from === selectedOffer) || state.offers[0];
     const own = offer.from === state.seat;
     const title = own ? 'Your offer' : (player(offer.from)?.name ?? 'Player') + ' offers a trade';
@@ -923,7 +994,10 @@ function renderOffers(force = false) {
     if (own) {
       for (const choice of offer.choices) {
         const name = player(choice.seat)?.name ?? 'player';
-        actions.append(focusKey(button('Confirm with ' + name, 'primary', () => act('confirm', { id: choice.id })), 'confirm-' + choice.id));
+        const confirm = focusKey(button('Confirm with ' + name, 'secondary trade-partner-choice',
+          () => act('confirm', { id: choice.id })), 'confirm-' + choice.id);
+        confirm.style.setProperty('--seat', SEAT_COLORS[choice.seat]);
+        actions.append(confirm);
       }
       const replies = state.players.filter(p => offer.to[p.seat]).map(p =>
         p.name + ' · ' + (offer.choices.some(choice => choice.seat === p.seat) ? 'Accepted'
@@ -949,10 +1023,11 @@ function renderOffers(force = false) {
     if (state.offers.length > 1) {
       for (const available of state.offers) {
         const label = available.from === state.seat ? 'Your offer' : player(available.from)?.name ?? 'Player';
-        const tab = focusKey(button(label, 'secondary', () => {
+        const tab = focusKey(button(label, 'secondary trade-partner-choice', () => {
           selectedOffer = available.from;
           renderOffers();
         }), 'offer-' + available.from);
+        tab.style.setProperty('--seat', SEAT_COLORS[available.from]);
         tab.setAttribute('aria-pressed', String(offer === available));
         tabs.append(tab);
       }
@@ -978,9 +1053,10 @@ function openDialog(type, offer, moveFocus = true) {
     draft.counts = blanks();
   }
   if (type === 'trade') {
+    if (placement) { placement = null; renderBoard(); }
+    renderTurn();
     renderOffers(true);
-    if (moveFocus && state.tabletop) $('tabletop-market').querySelector('h2')?.focus();
-    else if (moveFocus) $('trades').querySelector('button')?.focus({ preventScroll: true });
+    if (moveFocus) focusComposer();
     return;
   }
   renderDialog();
@@ -990,7 +1066,7 @@ function openDialog(type, offer, moveFocus = true) {
 function closeDialog() {
   const wasTrade = dialog === 'trade';
   dialog = null;
-  if (wasTrade && state) renderOffers(true);
+  if (wasTrade && state) { renderTurn(); renderOffers(true); }
   if ($('sheet').open) $('sheet').close();
 }
 
@@ -1034,7 +1110,7 @@ function tradeDialog(heading, hide) {
   const eligible = state.players.filter(p => p.seat !== state.seat && (state.turn === state.seat || p.seat === state.turn));
   for (const p of eligible) {
     const label = element('label', 'partner');
-    label.style.setProperty('--recipient-color', SEAT_COLORS[p.seat]);
+    label.style.setProperty('--seat', SEAT_COLORS[p.seat]);
     const pick = document.createElement('input');
     pick.type = 'checkbox';
     pick.checked = Boolean(draft.to & (1 << p.seat));
@@ -1044,10 +1120,10 @@ function tradeDialog(heading, hide) {
     partners.append(label);
   }
   const ready = sum(draft.give) > 0 && sum(draft.get) > 0 && draft.to;
-  const create = button('Offer', 'primary', async () => {
+  const create = focusKey(button('Send offer', 'primary trade-send', async () => {
     if (await act('offer', { give: draft.give.join(','), get: draft.get.join(','), to: draft.to }))
       closeDialog();
-  }, !ready);
+  }, !ready), 'standard-send-offer');
   const pay = draft.give.findIndex(count => count > 0);
   const canBank = draft.canBank && pay >= 0 && sum(draft.get) === 1
     && !draft.get[pay] && sum(draft.give) === state.rates[pay]
@@ -1062,26 +1138,43 @@ function tradeDialog(heading, hide) {
 }
 
 function tradePicker(title, counts, limits, key) {
-  const row = element('fieldset', 'trade-picker');
-  row.append(element('legend', '', title));
-  const cards = element('div', 'trade-cards');
-  const locked = state.tabletop && !!tabletopOperation;
+  const compact = state.tabletop;
+  const row = element('fieldset', compact ? 'tabletop-resource-picker' : 'trade-picker');
+  row.append(element('legend', compact ? 'sr-only' : '', title));
+  if (compact) {
+    const rowLabel = element('span', 'tabletop-picker-label', title);
+    rowLabel.setAttribute('aria-hidden', 'true');
+    row.append(rowLabel);
+  }
+  const cards = element('div', compact ? 'tabletop-picker-cards' : 'trade-cards');
+  const locked = compact && !!tabletopOperation;
   for (const [index, label] of RESOURCE.entries()) {
-    const item = element('div', 'trade-card-control');
-    const select = focusKey(button('', 'trade-card-pick', () => {
-      counts[index]++;
+    const addKey = key + '-' + index;
+    const removeKey = key + '-less-' + index;
+    const change = (amount, fallback) => {
+      counts[index] += amount;
       renderOffers(true);
-    }, locked || counts[index] >= limits[index]), key + '-' + index);
+      if (compact && (amount > 0 ? counts[index] >= limits[index] : !counts[index]))
+        $('trade-composer').querySelector('[data-focus="' + fallback + '"]:not(:disabled)')?.focus({ preventScroll: true });
+    };
+    const item = element('div', compact ? 'tabletop-card-stepper' : 'trade-card-control');
+    const select = focusKey(button('', compact ? 'tabletop-step-up' : 'trade-card-pick',
+      () => change(1, removeKey), locked || counts[index] >= limits[index]), addKey);
     select.setAttribute('aria-label', 'Add ' + label + ' · ' + title);
-    select.append(resource(index, counts[index], true));
-    item.append(select);
-    if (counts[index]) {
-      const remove = focusKey(button('−', 'trade-less', () => {
-        counts[index]--;
-        renderOffers(true);
-      }, locked), key + '-less-' + index);
-      remove.setAttribute('aria-label', 'Remove ' + label + ' · ' + title);
-      item.append(remove);
+    const remove = compact || counts[index] ? focusKey(button('−', compact ? 'tabletop-step-down' : 'trade-less',
+      () => change(-1, addKey), locked || !counts[index]), removeKey) : null;
+    if (remove) remove.setAttribute('aria-label', 'Remove ' + label + ' · ' + title);
+
+    if (compact) {
+      item.style.setProperty('--trade-resource', RESOURCE_COLORS[index]);
+      item.classList.toggle('selected', counts[index] > 0);
+      select.setAttribute('aria-description', counts[index] + ' selected');
+      select.append(element('strong', '', String(counts[index])), element('span', '', '+'));
+      item.append(element('span', 'tabletop-card-name', label), remove, select);
+    } else {
+      select.append(resource(index, counts[index], true));
+      item.append(select);
+      if (remove) item.append(remove);
     }
     cards.append(item);
   }
@@ -1198,8 +1291,8 @@ $('chat-form').addEventListener('submit', async event => {
 });
 document.addEventListener('keydown', event => {
   if (!state || event.key !== 'Escape' || $('sheet').open || event.target.matches('input, textarea')) return;
-  if (dialog === 'trade') closeDialog();
-  else if (state.tabletop && !$('tabletop-market').hidden && $('tabletop-market').contains(event.target)) dismissTabletop();
+  if (dialog === 'trade') closeComposer();
+  else if (state.tabletop && !$('tabletop-market').hidden && $('tabletop-market').contains(event.target)) dismissTabletopMarket();
   else if (placement) { placement = null; render(); }
 });
 $('player-name').value = localStorage.getItem('jsettlersName') || 'Player';

@@ -162,18 +162,73 @@ def trade_terms(hands, owner):
     raise AssertionError("The real opening produced no affordable distinct revision")
 
 
-def compose(seat, give, get, recipients):
+def open_composer(seat):
     if seat.button("New offer").is_visible():
         seat.button("New offer").click()
     else:
-        seat.page.locator('#build [data-focus="trade"]').click()
-    tray = seat.page.locator("#tabletop-market")
+        launch = seat.page.locator("#trade-launch")
+        expect(launch).to_have_accessible_name("Offer trade")
+        button = launch.bounding_box()
+        strip = seat.page.locator(".turn-strip").bounding_box()
+        assert button and strip and button["x"] <= strip["x"] + 24, "Offer trade left the left side of the turn strip"
+        launch.click()
+    return composer_region(seat)
+
+
+def composer_region(seat):
+    tray = seat.page.locator(".play-area .stage #trade-composer")
+    expect(tray).to_be_visible()
+    panel = tray.bounding_box()
+    play = seat.page.locator(".play-area .stage").bounding_box()
+    assert panel and play, "missing visible composer or play surface"
+    assert play["x"] - 2 <= panel["x"] <= play["x"] + 24, "composer left the left side of the play surface"
+    assert panel["y"] + panel["height"] / 2 > play["y"] + play["height"] / 2, "composer left the lower play surface"
+    return tray
+
+
+def verify_composer_end_guard(seat):
+    end = seat.button("End turn")
+    expect(end).to_be_enabled()
+    before = seat.state()
+    submitted = []
+
+    def remember(request):
+        if request.url.endswith("/api/action") and request.method == "POST":
+            submitted.append(parse_qs(request.post_data or "").get("action"))
+
+    seat.page.on("request", remember)
+    try:
+        tray = open_composer(seat)
+        expect(end).to_be_disabled()
+        end.evaluate("(button) => { button.focus(); button.click(); }")
+        expect(end).not_to_be_focused()
+        bounds = end.bounding_box()
+        assert bounds
+        seat.page.mouse.click(bounds["x"] + bounds["width"] / 2, bounds["y"] + bounds["height"] / 2)
+        during = seat.state()
+        assert (during["turn"], during["round"], during["phase"]) == (before["turn"], before["round"], "play")
+        assert ["end"] not in submitted
+        tray.get_by_role("button", name="Close", exact=True).click()
+        expect(tray).to_be_hidden()
+        expect(end).to_be_enabled()
+        assert ["end"] not in submitted
+    finally:
+        seat.page.remove_listener("request", remember)
+
+
+def compose(seat, give, get, recipients):
+    tray = open_composer(seat)
     tray.get_by_role("button", name=f"Add {RESOURCES[give]} · You give", exact=True).click()
     tray.get_by_role("button", name=f"Add {RESOURCES[get]} · You get", exact=True).click()
     for name in NAMES:
         if name != seat.name:
             tray.get_by_role("checkbox", name=name, exact=True).set_checked(name in recipients)
     seat.click(tray.get_by_role("button", name="Send offer", exact=True))
+    review = seat.page.locator('.sidebar #tabletop-market[data-view="review"]')
+    expect(review).to_be_visible()
+    panel = review.bounding_box()
+    sidebar = seat.page.locator(".sidebar").bounding_box()
+    assert panel and sidebar and panel["y"] <= sidebar["y"] + 24, "review left the top of the right sidebar"
 
 
 def market(seat, ready=False):
@@ -204,10 +259,12 @@ def verify_trade(seats, owner):
     for seat in seats:
         expect(seat.page.get_by_role("region", name="Resource bank", exact=True)).to_be_visible()
 
+    verify_composer_end_guard(buyer)
+
     # Original willingness and decline are both visible and never move cash.
     compose(buyer, give, get, {seller.name, bystander.name})
     opened = market(seller)
-    expect(seller.page.locator("#tabletop-market")).to_contain_text(buyer.name)
+    expect(seller.page.locator('.sidebar #tabletop-market[data-view="review"]')).to_contain_text(buyer.name)
     seller.click(seller.button("Accept original"))
     wait_for(buyer.state, lambda v: any(r["seat"] == seller_i and r["kind"] == "willing" for r in v["market"]["replies"]))
     assert market(buyer)["choices"] == []
@@ -238,7 +295,9 @@ def verify_trade(seats, owner):
     assert market(seller)["id"] == replacement["id"] and wallets(seats) == (hands, bank)
 
     seller.button("Counteroffer").click()
-    tray = seller.page.locator("#tabletop-market")
+    tray = composer_region(seller)
+    original = seller.page.locator(".sidebar #tabletop-market .tabletop-original")
+    expect(original).to_be_visible()
     if changed != give:
         tray.get_by_role("button", name=f"Remove {RESOURCES[give]} · You get", exact=True).click()
     increment = requested if changed != give else requested - 1
@@ -294,12 +353,13 @@ def verify_shortage(browser, seat):
     page.goto(seat.url)
     expect(page.locator("#tabletop-bank")).to_be_visible()
     expect(page.locator("#tabletop-bank .out-of-stock")).to_contain_text("Brick")
-    page.locator('#build [data-focus="trade"]').click()
-    page.get_by_role("button", name="Bank trade", exact=True).click()
-    page.get_by_role("button", name="Give 4 Wood", exact=True).click()
-    expect(page.get_by_role("button", name="Get 1 Brick", exact=True)).to_be_disabled()
-    expect(page.get_by_role("button", name="Trade with bank", exact=True)).to_be_disabled()
-    expect(page.get_by_role("button", name="Get 1 Wool", exact=True)).to_be_enabled()
+    page.get_by_role("button", name="Offer trade", exact=True).click()
+    composer = page.locator("#trade-composer")
+    composer.get_by_role("button", name="Bank trade", exact=True).click()
+    composer.get_by_role("button", name="Give 4 Wood", exact=True).click()
+    expect(composer.get_by_role("button", name="Get 1 Brick", exact=True)).to_be_disabled()
+    expect(composer.get_by_role("button", name="Trade with bank", exact=True)).to_be_disabled()
+    expect(composer.get_by_role("button", name="Get 1 Wool", exact=True)).to_be_enabled()
     assert actions == []
 
     injected.update(phase="plenty", bank=[1, 0, 0, 0, 0], plentyCount=1)
@@ -335,6 +395,9 @@ def main():
                 seat.page.on("pageerror", lambda error: errors.append(str(error)))
             states = opening(seats)
             owner = roll(seats, states)
+            supply = seats[owner].state()["supply"]
+            for piece, count in zip(("road", "settlement", "city"), supply, strict=True):
+                expect(seats[owner].page.locator(f'#build [data-focus="{piece}"] .piece-count')).to_have_text(str(count))
             if args.stock_opening:
                 wallets(seats, False)
                 expect(seats[owner].page.locator("#tabletop-bank")).to_be_hidden()

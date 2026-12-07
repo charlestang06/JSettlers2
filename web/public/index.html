@@ -59,12 +59,14 @@
           <div id="board-targets" aria-label="Available board locations"></div>
         </div>
         <div id="lobby-card" class="lobby-card" hidden></div>
+        <section id="trade-composer" class="trade-notices" aria-label="Compose trade" hidden></section>
         <section id="trades" class="trade-notices" aria-label="Trade" hidden></section>
         <div class="last-roll" title="Most recent dice total"><span class="mini-die" aria-hidden="true"></span><div><span class="sr-only">Last roll</span><strong id="last-roll">—</strong></div></div>
       </div>
       <section id="tabletop-market" class="tabletop-market" aria-label="Tabletop trade" hidden></section>
       <p id="tabletop-announcement" class="sr-only" role="status"></p>
       <div class="turn-strip">
+        <button id="trade-launch" class="primary trade-launch" type="button" data-focus="trade" hidden>Offer trade</button>
         <div id="turn-prompt" class="turn-prompt" aria-live="polite"></div>
         <div id="turn-actions" class="turn-actions"></div>
       </div>

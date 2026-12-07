@@ -1,7 +1,9 @@
 # JSettlers Web
 
 A GPLv3 browser UI for the classic four-seat JSettlers game. The island, hand,
-and actions share one view. Select **Trade** to open the tray above your hand.
+and actions share one view. Choose **Offer trade** at the lower left, pick the
+cards to give and receive, then choose **Send offer**. Incoming offers and
+responses appear at the upper right. You can accept, decline or withdraw there.
 The client shows your resource counts by type and each opponent’s total. It
 also shows the current player, points, development cards, and awards.
 
