@@ -1046,7 +1046,7 @@ import javax.swing.UIManager;
         clearOfferBut.setEnabled(interactive);
         add(clearOfferBut);
 
-        bankBut = new JButton(BANK);
+        bankBut = createBankButton(game);
         bankBut.addActionListener(this);
         bankBut.setEnabled(interactive);
         add(bankBut);
@@ -1512,6 +1512,26 @@ import javax.swing.UIManager;
 
     /** required stub for MouseListener */
     public void mouseEntered(MouseEvent e) {}
+
+    /** Read the latest public stock when the human inspects Bank/Port. */
+    static JButton createBankButton(final SOCGame game)
+    {
+        if (! game.isTabletopPractice())
+            return new JButton(BANK);
+        return new JButton(BANK)
+        {
+            private static final long serialVersionUID = 1L;
+
+            @Override public String getToolTipText()
+            {
+                final String tip = super.getToolTipText();
+                final int[] bank = game.getTabletopBankSnapshot();
+                if ((tip == null) || (bank == null))
+                    return tip;
+                return strings.get("hpan.trade.tabletop.bank", bank[0], bank[1], bank[2], bank[3], bank[4]);
+            }
+        };
+    }
 
     /** required stub for MouseListener */
     public void mouseExited(MouseEvent e) {}
