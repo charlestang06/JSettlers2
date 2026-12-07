@@ -118,6 +118,9 @@ public final class TabletopTradeMarket
         player.setCurrentOffer(root);
         TabletopTradeMarket market = new TabletopTradeMarket(game, player, root);
         MARKETS.put(game, market);
+        // An accepted negotiation is activity even before any cards move. Only update the clock;
+        // the prior bank trade remains undoable until a physical action supersedes it.
+        game.lastActionTime = System.currentTimeMillis();
         return market;
     }
 
@@ -221,6 +224,7 @@ public final class TabletopTradeMarket
         }
         buffered[seat] = reply;
         drain(game);
+        game.lastActionTime = System.currentTimeMillis();
         return true;
     }
 
@@ -239,6 +243,7 @@ public final class TabletopTradeMarket
         expireReplies(game);
         if ("open".equals(last.getOutcome()))
             close(game, "cancelled", 0);
+        game.lastActionTime = System.currentTimeMillis();
         return true;
     }
 

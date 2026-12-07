@@ -174,6 +174,49 @@ public final class TabletopTradeMarketTest
         }
     }
 
+    private static void inactivityClock()
+    {
+        final SOCGame game = game(true);
+        final long untouched = 123L;
+        final SOCResourceSet give = new SOCResourceSet(0, 0, 4, 0, 0, 0);
+        final SOCResourceSet get = new SOCResourceSet(1, 0, 0, 0, 0, 0);
+        game.takeMonitor();
+        try
+        {
+            game.getPlayer(OWNER).getResources().add(give);
+            game.makeBankTrade(give, get);
+            game.lastActionTime = untouched;
+            final TabletopTradeMarket market = start(game);
+            check(market != null && game.lastActionTime > untouched, "An accepted invitation refreshes activity");
+            final long generation = market.generation();
+            game.lastActionTime = untouched;
+            check(start(game) == null && game.lastActionTime == untouched, "A duplicate invitation is inactive");
+            check(TabletopTradeMarket.forRequest(game, SOCTabletopTrade.cancel(GAME, generation + 1)) == null
+                && game.lastActionTime == untouched, "A stale generation is inactive");
+            final SOCTabletopTrade buffered = SOCTabletopTrade.accept(GAME, generation);
+            check(market.reply(game, 0, buffered) && game.lastActionTime > untouched,
+                "A valid buffered seller reply refreshes activity before publication or payment");
+            game.lastActionTime = untouched;
+            check(!market.reply(game, 0, buffered) && game.lastActionTime == untouched, "A duplicate reply is inactive");
+            check(!market.cancel(game, 0) && game.lastActionTime == untouched, "A non-owner withdrawal is inactive");
+            check(market.cancel(game, OWNER) && game.lastActionTime > untouched, "A valid withdrawal refreshes activity");
+            check(game.canMakeBankTrade(get, give), "Unpaid activity does not clear the ordinary bank undo");
+
+            final TabletopTradeMarket timeout = start(game);
+            game.lastActionTime = untouched;
+            timeout.expireReplies(game);
+            check("no_partner".equals(timeout.update().getOutcome()) && game.lastActionTime == untouched,
+                "A synthetic deadline decline is inactivity, not new player action");
+            game.makeBankTrade(get, give);
+            check(game.getPlayer(OWNER).getResources().getAmount(SOCResourceConstants.SHEEP) == 4,
+                "The previously funded undo still returns its actual cards");
+        }
+        finally
+        {
+            game.releaseMonitor();
+        }
+    }
+
     public static void main(String[] args) throws Exception
     {
         System.setProperty(PROPERTY, "true");
@@ -181,6 +224,7 @@ public final class TabletopTradeMarketTest
         settled(false);
         settled(true);
         unpaid();
+        inactivityClock();
         System.clearProperty(PROPERTY);
         check(start(game(true)) == null, "Ordinary local Practice does not enter deferred market");
         System.out.println("Tabletop trade tests passed.");

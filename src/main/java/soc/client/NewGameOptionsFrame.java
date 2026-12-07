@@ -184,6 +184,7 @@ import soc.util.Version;
      * @see #knownOpts
      */
     private final SOCGameOptionSet opts;
+    private final boolean fixedTabletopOptions;
 
     /**
      * This game's server's Known Options, from {@link ServerGametypeInfo#knownOpts}, or null if server is very old.
@@ -308,6 +309,10 @@ import soc.util.Version;
         this.readOnly = readOnly;
         if ((opts != null) && (opts == knownOpts))
             throw new IllegalArgumentException("opts == knownOpts");
+        fixedTabletopOptions = forPractice && forNewGame && !readOnly
+            && Boolean.getBoolean("jsettlers.tabletopPractice");
+        if (fixedTabletopOptions && opts != null)
+            opts.applyTabletopPracticeOptions();
 
         controlsOpts = new HashMap<Component, SOCGameOption>();
         if (! readOnly)
@@ -616,6 +621,8 @@ import soc.util.Version;
         for (int i = 0; i < optArr.length; ++i)
         {
             final SOCGameOption op = optArr[i];
+            if (fixedTabletopOptions && "PL".equals(op.key))
+                continue;
 
             if (op.optType == SOCGameOption.OTYPE_UNKNOWN)
             {
