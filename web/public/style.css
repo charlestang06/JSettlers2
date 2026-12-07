@@ -289,15 +289,15 @@ input::placeholder { color: #776e5d; }
 .turn-prompt span { font-size: .77rem; color: #4f5645; }
 .turn-actions { flex: none; display: flex; gap: 5px; }
 .turn-actions:empty { display: none; }
-.turn-strip:has(.robber-choice), .turn-actions:has(.robber-choice) { flex-wrap: wrap; }
-.turn-actions:has(.robber-choice) { max-width: 100%; }
-.turn-actions .robber-choice, .secondary.trade-partner-choice {
+.robber-choices { display: grid; gap: 8px; }
+.robber-choices button { min-height: 44px; text-align: left; }
+.robber-choices .robber-choice, .secondary.trade-partner-choice {
   border-inline-start: 5px solid var(--seat);
   background: color-mix(in srgb, var(--seat) 28%, var(--sand-light));
   color: var(--ink);
   overflow-wrap: anywhere;
 }
-.turn-actions .robber-choice:hover:not(:disabled), .secondary.trade-partner-choice:hover:not(:disabled),
+.robber-choices .robber-choice:hover:not(:disabled), .secondary.trade-partner-choice:hover:not(:disabled),
 .secondary.trade-partner-choice[aria-pressed="true"] {
   background: color-mix(in srgb, var(--seat) 45%, var(--sand-light));
 }

@@ -7,6 +7,11 @@ responses appear at the upper right. You can accept, decline or withdraw there.
 The client shows your resource counts by type and each opponent’s total. It
 also shows the current player, points, development cards, and awards.
 
+After moving the robber, choose whom to rob if several opponents beside the tile
+hold resource cards. A sole eligible opponent gives up one random card
+automatically. **Activity** shows the resource to both players involved and
+records the theft for the rest of the table.
+
 ## Run
 
 With JDK 11 or newer installed, run the standalone launcher from this directory.
@@ -75,6 +80,13 @@ python3 test/tabletop_browser.py http://127.0.0.1:8765
 The test plays the opening and checks that accepting, countering, withdrawing
 and paying the chosen price produce the expected hands. It also checks how the
 controls handle depleted bank stock using a fixed client state.
+
+To check robber victim selection and compare each seat’s Activity entry with
+the cards that changed hands, run the four-seat robber check on a test server.
+
+```sh
+python3 test/robber_browser.py http://127.0.0.1:8765
+```
 
 The visual reference was [Colonist’s gameplay and trade flow](https://blog.colonist.io/improving-the-colonist-trade-system/).
 The island art, pieces, and controls are drawn by this client.
