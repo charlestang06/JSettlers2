@@ -405,8 +405,11 @@ function renderTurn() {
       case 'place-road': case 'place-city': case 'place-settlement':
         return button('Cancel build', 'secondary', () => act('cancel', { type: FORCED_PLACEMENT[state.phase] }));
       case 'steal':
-        return group(...state.players.filter(player => state.victims?.[player.seat]).map(player =>
-          button(player.name, 'primary', () => act('steal', { seat: player.seat }))));
+        return group(...state.players.filter(player => state.victims?.[player.seat]).map(player => {
+          const choice = button(player.name, 'secondary robber-choice', () => act('steal', { seat: player.seat }));
+          choice.style.setProperty('--seat', SEAT_COLORS[player.seat]);
+          return focusKey(choice, 'steal-' + player.seat);
+        }));
       case 'plenty': case 'monopoly': case 'discard':
         return button('Select cards', 'primary', () => openDialog(state.phase));
       case 'over': return button('Back to lobby', 'primary', () => act('leave'));
