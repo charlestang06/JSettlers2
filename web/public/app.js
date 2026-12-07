@@ -399,8 +399,11 @@ function renderTurn() {
       case 'place-road': case 'place-city': case 'place-settlement':
         return button('Cancel build', 'secondary', () => act('cancel', { type: FORCED_PLACEMENT[state.phase] }));
       case 'steal':
-        return group(...state.players.filter(player => state.victims?.[player.seat]).map(player =>
-          button(player.name, 'primary', () => act('steal', { seat: player.seat }))));
+        return group(...state.players.filter(player => state.victims?.[player.seat]).map(player => {
+          const choice = button(player.name, 'secondary robber-choice', () => act('steal', { seat: player.seat }));
+          choice.style.setProperty('--seat', SEAT_COLORS[player.seat]);
+          return focusKey(choice, 'steal-' + player.seat);
+        }));
       case 'plenty': case 'monopoly': case 'discard':
         return button('Select cards', 'primary', () => openDialog(state.phase));
       case 'over': return button('Back to lobby', 'primary', () => act('leave'));
@@ -735,9 +738,9 @@ function tabletopMarketView(offer) {
     const choice = offer.choices.find(price => price.id === reply.id && price.seat === reply.seat);
     const row = element('li', 'tabletop-reply');
     row.dataset.kind = reply.kind;
+    row.style.setProperty('--seat', SEAT_COLORS[reply.seat]);
     const top = element('div', 'tabletop-reply-top');
     const label = element('strong', '', reply.seat === state.seat ? 'You' : name);
-    label.style.setProperty('--seller', SEAT_COLORS[reply.seat]);
     let status = { pending: 'Waiting', willing: 'Accepted original', counter: 'Counteroffer', declined: 'Declined' }[reply.kind];
     if (reply.seat === state.seat && reply.kind === 'pending' && !offer.canRespond) status = 'Waiting for publication';
     if (own && offer.ready && reply.id && !choice) status += canPay(reply.give) ? ' · Unavailable' : ' · You can’t pay';
@@ -745,7 +748,7 @@ function tabletopMarketView(offer) {
     row.append(top);
     if (reply.id) row.append(tabletopPriceFor(reply.give, reply.get, own, reply.seat === state.seat));
     if (choice) {
-      const selection = focusKey(button('Trade with ' + name, 'primary',
+      const selection = focusKey(button('Trade with ' + name, 'secondary trade-partner-choice',
         () => submitTabletop('confirm', { generation: offer.id, id: choice.id }), !!tabletopOperation),
       'tabletop-choice-' + choice.id);
       row.append(selection);
@@ -817,7 +820,7 @@ function tabletopComposer(offer) {
   recipients.append(element('legend', '', 'Send to'));
   if (!counter) for (const p of state.players.filter(person => person.seat !== state.seat)) {
     const label = element('label', 'partner');
-    label.style.setProperty('--recipient-color', SEAT_COLORS[p.seat]);
+    label.style.setProperty('--seat', SEAT_COLORS[p.seat]);
     const input = focusKey(element('input'), 'tabletop-partner-' + p.seat);
     input.type = 'checkbox';
     input.checked = Boolean(draft.to & (1 << p.seat));
@@ -923,7 +926,10 @@ function renderOffers(force = false) {
     if (own) {
       for (const choice of offer.choices) {
         const name = player(choice.seat)?.name ?? 'player';
-        actions.append(focusKey(button('Confirm with ' + name, 'primary', () => act('confirm', { id: choice.id })), 'confirm-' + choice.id));
+        const confirm = focusKey(button('Confirm with ' + name, 'secondary trade-partner-choice',
+          () => act('confirm', { id: choice.id })), 'confirm-' + choice.id);
+        confirm.style.setProperty('--seat', SEAT_COLORS[choice.seat]);
+        actions.append(confirm);
       }
       const replies = state.players.filter(p => offer.to[p.seat]).map(p =>
         p.name + ' · ' + (offer.choices.some(choice => choice.seat === p.seat) ? 'Accepted'
@@ -949,10 +955,11 @@ function renderOffers(force = false) {
     if (state.offers.length > 1) {
       for (const available of state.offers) {
         const label = available.from === state.seat ? 'Your offer' : player(available.from)?.name ?? 'Player';
-        const tab = focusKey(button(label, 'secondary', () => {
+        const tab = focusKey(button(label, 'secondary trade-partner-choice', () => {
           selectedOffer = available.from;
           renderOffers();
         }), 'offer-' + available.from);
+        tab.style.setProperty('--seat', SEAT_COLORS[available.from]);
         tab.setAttribute('aria-pressed', String(offer === available));
         tabs.append(tab);
       }
@@ -1034,7 +1041,7 @@ function tradeDialog(heading, hide) {
   const eligible = state.players.filter(p => p.seat !== state.seat && (state.turn === state.seat || p.seat === state.turn));
   for (const p of eligible) {
     const label = element('label', 'partner');
-    label.style.setProperty('--recipient-color', SEAT_COLORS[p.seat]);
+    label.style.setProperty('--seat', SEAT_COLORS[p.seat]);
     const pick = document.createElement('input');
     pick.type = 'checkbox';
     pick.checked = Boolean(draft.to & (1 << p.seat));
