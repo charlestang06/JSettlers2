@@ -25,6 +25,8 @@ package soc.client;
 
 import java.util.Map;
 
+import java.util.Collections;
+import java.util.WeakHashMap;
 import soc.game.SOCDevCardConstants;
 import soc.game.SOCGame;
 import soc.game.SOCGameOption;
@@ -66,6 +68,7 @@ import soc.message.SOCSetSpecialItem;
 import soc.message.SOCSimpleRequest;
 import soc.message.SOCSitDown;
 import soc.message.SOCStartGame;
+import soc.message.SOCTabletopTrade;
 
 /**
  * Client class to form outgoing messages and call {@link ClientNetwork} methods to send them to the server.
@@ -82,6 +85,45 @@ import soc.message.SOCStartGame;
     private final SOCPlayerClient client;
     private final ClientNetwork net;
     private final Map<String, PlayerClientListener> clientListeners;
+    private final Map<SOCGame, SOCTabletopTrade> tabletopTrades = Collections.synchronizedMap(new WeakHashMap<>());
+
+    void updateTabletopTrade(SOCGame game, SOCTabletopTrade state)
+    {
+        if ("open".equals(state.getOutcome()))
+            tabletopTrades.put(game, state);
+        else
+            tabletopTrades.remove(game);
+    }
+
+    void sendTabletopTrade(SOCGame game, SOCTabletopTrade action)
+    {
+        if (game.isTabletopPractice())
+            put(action, true);
+    }
+
+    long tabletopGeneration(SOCGame game, SOCTradeOffer displayed)
+    {
+        SOCTabletopTrade state = tabletopTrades.get(game);
+        if (state == null || displayed == null || state.getOwner() != displayed.getFrom()
+            || !state.getGive().equals(displayed.getGiveSet()) || !state.getGet().equals(displayed.getGetSet()))
+            return 0;
+        int mask = 0;
+        boolean[] addressed = displayed.getTo();
+        for (int seat = 0; seat < addressed.length; ++seat)
+            if (addressed[seat])
+                mask |= 1 << seat;
+        return state.getAudienceMask() == mask ? state.getGeneration() : 0;
+    }
+
+    boolean tabletopAnswered(SOCGame game, long generation, int seat)
+    {
+        SOCTabletopTrade state = tabletopTrades.get(game);
+        if (state != null && state.getGeneration() == generation)
+            for (SOCTabletopTrade.Reply reply : state.getReplies())
+                if (reply.getSeat() == seat)
+                    return !"pending".equals(reply.getKind());
+        return false;
+    }
 
     GameMessageSender(final SOCPlayerClient client, Map<String, PlayerClientListener> clientListeners)
     {
@@ -405,6 +447,8 @@ import soc.message.SOCStartGame;
      */
     public void rejectOffer(SOCGame ga)
     {
+        if (ga.isTabletopPractice())
+            return;  // The displayed offer supplies the generation for tabletop replies.
         put(new SOCRejectOffer(ga.getName(), 0), ga.isPractice);
     }
 
@@ -416,6 +460,8 @@ import soc.message.SOCStartGame;
      */
     public void acceptOffer(SOCGame ga, final int offeringPN)
     {
+        if (ga.isTabletopPractice())
+            return;
         put(new SOCAcceptOffer(ga.getName(), 0, offeringPN), ga.isPractice);
     }
 
@@ -426,6 +472,8 @@ import soc.message.SOCStartGame;
      */
     public void clearOffer(SOCGame ga)
     {
+        if (ga.isTabletopPractice())
+            return;  // The explicit chooser's Withdraw button supplies the exact generation.
         put(SOCClearOffer.toCmd(ga.getName(), 0), ga.isPractice);
     }
 
@@ -449,6 +497,8 @@ import soc.message.SOCStartGame;
      */
     public void offerTrade(SOCGame ga, SOCTradeOffer offer)
     {
+        if (ga.isTabletopPractice() && offer.getFrom() != ga.getCurrentPlayerNumber())
+            return;  // Counter offers originate in a generation-bound reply panel.
         put(SOCMakeOffer.toCmd(ga.getName(), offer), ga.isPractice);
     }
 

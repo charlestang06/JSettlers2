@@ -41,6 +41,7 @@ import soc.message.SOCDeclinePlayerRequest;
 import soc.message.SOCPickResources;  // for reason codes in javadocs
 import soc.message.SOCPlayerElement.PEType;
 import soc.message.SOCPlayerStats;
+import soc.message.SOCTabletopTrade;
 
 /**
  * A listener on the {@link SOCPlayerClient} to decouple the presentation from the networking.
@@ -70,6 +71,9 @@ import soc.message.SOCPlayerStats;
  */
 public interface PlayerClientListener
 {
+    /** The immutable public menu for a local tabletop invitation. */
+    default void tabletopTradeUpdated(SOCTabletopTrade state) {}
+
     /**
      * Get the game shown in this UI. This reference changes if board is reset.
      * @return game; not null

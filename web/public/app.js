@@ -26,6 +26,10 @@ let phaseTransition = '';
 let hiddenOfferKey = '';
 let selectedOffer = null;
 let entryBusy = false;
+let followedMarket = null;
+let tabletopOperation = null;
+let refreshRequest = 0;
+let appliedRefresh = 0;
 
 function element(tag, className = '', text = '') {
   const node = document.createElement(tag);
@@ -57,7 +61,8 @@ function rebuild(id, value, render) {
   target.replaceChildren(render());
   if (focus) {
     const next = [...target.querySelectorAll('[data-focus]')].find(el => el.dataset.focus === focus);
-    next?.focus({ preventScroll: true });
+    if (next && !next.disabled) next.focus({ preventScroll: true });
+    else if (id === 'tabletop-market') target.querySelector('h2')?.focus({ preventScroll: true });
   }
 }
 
@@ -105,6 +110,9 @@ function clearSeat() {
   phaseTransition = '';
   hiddenOfferKey = '';
   selectedOffer = null;
+  followedMarket = null;
+  tabletopOperation = null;
+  setText('tabletop-announcement', '');
   lastError = 0;
   connectivity = '';
   memo.clear();
@@ -166,8 +174,10 @@ async function act(action, data = {}) {
 async function refresh() {
   const currentToken = token;
   if (!currentToken) return;
+  const version = ++refreshRequest;
   const result = await request('/api/state', undefined, currentToken);
-  if (currentToken !== token) return;
+  if (currentToken !== token || version < appliedRefresh) return;
+  appliedRefresh = version;
   connectivity = '';
   acceptState(result);
 }
@@ -191,6 +201,7 @@ async function poll() {
 }
 
 function acceptState(next) {
+  const previous = state;
   const phaseChanged = state?.phase !== next.phase || state?.turn !== next.turn;
   if (phaseChanged) {
     placement = null;
@@ -202,6 +213,17 @@ function acceptState(next) {
     geometryKey = key;
   }
   state = next;
+  if (state.tabletop) {
+    if (ownsTabletopMarket()) placement = null;
+    updateTabletopOperation();
+    if (dialog === 'trade' && !(draft.generation ? state.market?.id === draft.generation && state.market.canRespond
+        : state.phase === 'play' && !state.market)) closeDialog();
+    if (dialog === 'plenty' && !phaseChanged && JSON.stringify(previous?.bank) !== JSON.stringify(state.bank)) {
+      const limits = state.bank ?? blanks();
+      draft.counts = draft.counts.map((count, i) => Math.min(count, limits[i]));
+      renderDialog(true);
+    }
+  }
   if (state.errorId > lastError) {
     lastError = state.errorId;
     notify(state.error);
@@ -227,6 +249,7 @@ function render() {
   $('costs').hidden = false;
   setText('round-label', state.round > 0 ? 'Round ' + state.round : state.phase === 'lobby' ? 'Lobby' : 'Setup');
   $('room-label').hidden = state.phase !== 'lobby';
+  $('tabletop-label').hidden = !state.tabletop;
   setText('room-label', 'Room ' + state.room);
   const roll = state.roll > 0 ? String(state.roll) : '—';
   const rollLabel = $('last-roll');
@@ -336,14 +359,19 @@ function turnPrompt() {
     case 'initial-settlement': return ['Place a settlement', 'Choose an intersection beside the resources you want to collect.'];
     case 'initial-road': return ['Place a road', 'Pick a highlighted edge connected to your settlement.'];
     case 'roll': return ['Your turn', 'Roll to see which tiles produce resources.'];
-    case 'play': return ['Your turn', 'Build, trade, or end your turn.'];
+    case 'play': return ownsTabletopMarket()
+      ? ['Your offer', 'Finish the trade or withdraw to continue your turn.']
+      : ['Your turn', 'Build, trade, or end your turn.'];
     case 'free-road': return ['Place a free road', 'Choose a highlighted edge on the board.'];
     case 'place-road': case 'place-city': case 'place-settlement':
       return ['Place your ' + FORCED_PLACEMENT[state.phase], 'Choose a highlighted spot.'];
     case 'robber': return ['Move the robber', 'Choose a different land tile to block its production.'];
     case 'steal': return ['Choose a player to rob', 'Pick an eligible player next to the robber.'];
     case 'discard': return ['Discard ' + state.discard + ' cards', 'A seven was rolled while you held more than seven cards.'];
-    case 'plenty': return ['Choose two resources', 'Year of Plenty adds both to your hand.'];
+    case 'plenty': return state.tabletop
+      ? [state.plentyCount === 1 ? 'Choose one resource' : state.plentyCount === 2 ? 'Choose two resources' : 'Year of Plenty',
+        state.bank ? 'Take the available cards from the bank.' : 'Waiting for bank totals.']
+      : ['Choose two resources', 'Year of Plenty adds both to your hand.'];
     case 'monopoly': return ['Choose a resource', 'Each opponent gives you their cards of that type.'];
     case 'over': {
       const winner = player(state.winner);
@@ -360,12 +388,12 @@ function renderTurn() {
     element('strong', '', title), description && element('span', '', description)));
   const current = player(state.turn);
   $('turn-prompt').style.setProperty('--turn-color', current ? SEAT_COLORS[current.seat] : '#7a896a');
-  const key = [state.phase, placement, state.victims, state.players.map(p => p.name)];
+  const key = [state.phase, placement, state.victims, state.players.map(p => p.name), ownsTabletopMarket(), tabletopOperation?.action];
   rebuild('turn-actions', key, () => {
     if (placement) return button('Cancel', 'secondary', () => { placement = null; render(); });
     switch (state.phase) {
       case 'roll': return button('Roll dice', 'primary', () => act('roll'));
-      case 'play': return button('End turn', 'primary', () => act('end'));
+      case 'play': return button('End turn', 'primary', () => act('end'), ownsTabletopMarket() || !!tabletopOperation);
       case 'free-road':
         return button('Cancel road', 'secondary', () => act('cancel', { type: 'road' }));
       case 'place-road': case 'place-city': case 'place-settlement':
@@ -398,6 +426,8 @@ function resource(index, count, compact = false) {
 }
 
 function canAddFromHand(index) {
+  if (state.tabletop && (tabletopOperation || (state.market && (dialog !== 'trade' || !draft.generation))
+      || (dialog === 'trade' && draft.mode === 'bank'))) return false;
   if (state.phase !== 'play' && dialog !== 'trade') return false;
   if (dialog !== 'trade') return state.hand[index] > 0;
   return !draft.get[index] && state.hand[index] > draft.give[index];
@@ -412,7 +442,7 @@ function addFromHand(index) {
 
 function renderHand() {
   const selection = dialog === 'trade' ? [draft.give, draft.get] : null;
-  rebuild('hand', [state.hand, state.cards, state.phase, selection], () => {
+  rebuild('hand', [state.hand, state.cards, state.phase, selection, state.tabletop && [state.market?.id, draft?.mode, !!tabletopOperation]], () => {
     const cards = state.hand.map((count, index) => {
       const choose = focusKey(button('', 'hand-card-button', () => addFromHand(index)), 'hand-' + index);
       const active = canAddFromHand(index);
@@ -434,13 +464,16 @@ function renderHand() {
     }
     return group(...cards);
   });
-  const available = [state.phase === 'play' || state.offers.length > 0, ...Object.keys(COSTS).map(type =>
-    type === 'dev' ? state.canBuy : state.phase === 'play' && state.targets[type]?.length > 0)];
-  rebuild('build', [available, placement, state.hand, state.supply], () => {
+  const currentTrade = state.tabletop ? state.market : state.offers.length;
+  const locked = ownsTabletopMarket() || !!tabletopOperation;
+  const available = [state.phase === 'play' || !!currentTrade, ...Object.keys(COSTS).map(type =>
+    !locked && (type === 'dev' ? state.canBuy : state.phase === 'play' && state.targets[type]?.length > 0))];
+  rebuild('build', [available, placement, state.hand, state.supply, state.tabletop], () => {
     const choices = ['trade', ...Object.keys(COSTS)];
     return group(...choices.map((type, i) => {
       const activation = event => {
         if (type === 'trade') {
+          if (state.tabletop) return toggleTabletop();
           if (dialog === 'trade') return closeDialog();
           if (state.offers.length && $('trades').hidden) {
             hiddenOfferKey = '';
@@ -457,7 +490,11 @@ function renderHand() {
       };
       const node = focusKey(button('', 'build-action', activation, !available[i]), type);
       node.append(icon(type, '#34584b', 27), element('span', '', LABELS[type]));
-      if (type === 'trade') node.setAttribute('aria-expanded', String(!$('trades').hidden));
+      if (type === 'trade') {
+        const panel = state.tabletop ? 'tabletop-market' : 'trades';
+        node.setAttribute('aria-expanded', String(!$(panel).hidden));
+        node.setAttribute('aria-controls', panel);
+      }
       if (type === 'dev') node.setAttribute('aria-label', 'Buy development card');
       if (['road', 'settlement', 'city'].includes(type)) node.setAttribute('aria-pressed', String(placement === type));
       if (COSTS[type]) node.title = LABELS[type] + ' costs ' + textResources(COSTS[type]);
@@ -497,6 +534,14 @@ function renderPlayers() {
   });
   rebuild('deck', state.phase === 'lobby' ? null : state.deck, () => state.phase === 'lobby' ? group()
     : group(icon('bank', '#5d6b4d', 18), element('span', '', 'Development deck'), element('strong', '', String(state.deck))));
+  const bank = $('tabletop-bank');
+  bank.hidden = !state.tabletop || state.phase === 'lobby';
+  if (!bank.hidden) rebuild('tabletop-bank', state.bank, () => {
+    const stock = element('div', 'stock-counts');
+    if (state.bank) state.bank.forEach((count, index) => stock.append(tabletopResource(index, count)));
+    return group(element('h2', '', 'Resource bank'),
+      state.bank ? stock : element('p', 'offer-status', 'Waiting for bank totals.'));
+  });
 }
 
 function renderDiceStats() {
@@ -575,7 +620,273 @@ function offerKey() {
   return state.offers.map(offer => [offer.from, offer.id, offer.accepted, ...offer.choices.map(reply => reply.id)].join(':')).join(',');
 }
 
+function ownsTabletopMarket() {
+  return !!(state.tabletop && state.market && state.market.from === state.seat);
+}
+
+function canPay(price) {
+  return price.every((count, i) => state.hand[i] >= count);
+}
+
+function updateTabletopOperation() {
+  const operation = tabletopOperation;
+  if (!operation) return;
+  const { action, generation, errorId, turn, lastId, wallet } = operation;
+  const offer = state.market;
+  const closed = state.lastMarket;
+  const rejected = state.errorId > errorId;
+  let observed = false;
+  switch (action) {
+    case 'offer':
+      observed = ownsTabletopMarket() || (closed?.from === state.seat && closed.id !== lastId);
+      if (observed && !offer) followedMarket = { id: closed.id };
+      break;
+    case 'accept': case 'reject': case 'counter':
+      observed = offer?.id === generation && offer.replies.some(reply => reply.seat === state.seat && reply.kind !== 'pending');
+      observed ||= closed?.id === generation || offer?.id !== generation;
+      break;
+    case 'confirm': case 'withdraw':
+      observed = closed?.id === generation || offer?.id !== generation;
+      break;
+    case 'bank':
+      observed = wallet.every((count, i) => state.hand[i] === count);
+      break;
+    case 'plenty':
+      observed = state.phase !== 'plenty';
+      break;
+  }
+  if (rejected || observed || state.turn !== turn || state.phase === 'over') tabletopOperation = null;
+  if (observed && !rejected && dialog === 'trade' && ['offer', 'counter', 'bank'].includes(action)) closeDialog();
+}
+
+async function submitTabletop(action, data) {
+  if (pending || tabletopOperation) return;
+  const operation = {
+    action, generation: data.generation, turn: state.turn, errorId: state.errorId,
+    lastId: state.lastMarket?.id, sent: false,
+  };
+  if (action === 'bank') {
+    const give = data.give.split(',').map(Number), get = data.get.split(',').map(Number);
+    operation.wallet = state.hand.map((count, i) => count - give[i] + get[i]);
+  }
+  tabletopOperation = operation;
+  render();
+  if (dialog === 'plenty') renderDialog(true);
+  const accepted = await act(action, data);
+  if (tabletopOperation !== operation) return;
+  if (accepted) operation.sent = true;
+  else tabletopOperation = null;
+  render();
+  if (dialog === 'plenty') renderDialog(true);
+}
+
+function toggleTabletop() {
+  if (dialog === 'trade' || (!$('tabletop-market').hidden && state.market)) return dismissTabletop();
+  if (state.market) {
+    hiddenOfferKey = '';
+    renderTabletop();
+    $('tabletop-market').querySelector('h2')?.focus();
+  } else if (state.phase === 'play') openDialog('trade');
+}
+
+function dismissTabletop() {
+  if (dialog === 'trade') closeDialog();
+  else {
+    hiddenOfferKey = state.market?.id ?? followedMarket?.id ?? '';
+    renderTabletop();
+  }
+  $('build').querySelector('[data-focus="trade"]:not(:disabled)')?.focus({ preventScroll: true });
+}
+
+function tabletopResource(index, count) {
+  const chip = element('span', 'tabletop-resource');
+  chip.style.setProperty('--resource', RESOURCE_COLORS[index]);
+  chip.classList.toggle('out-of-stock', count === 0);
+  chip.append(element('strong', '', String(count)), element('span', '', RESOURCE[index]));
+  return chip;
+}
+
+function tabletopPrice(giveLabel, give, getLabel, get) {
+  const pair = element('dl', 'tabletop-price');
+  for (const [label, cards] of [[giveLabel, give], [getLabel, get]]) {
+    const leg = element('div', 'tabletop-price-leg');
+    const resources = element('dd', 'tabletop-basket');
+    cards.forEach((count, i) => { if (count) resources.append(tabletopResource(i, count)); });
+    leg.append(element('dt', '', label), resources);
+    pair.append(leg);
+  }
+  return pair;
+}
+
+function tabletopPriceFor(give, get, own, seller) {
+  if (seller) return tabletopPrice('You give', get, 'You get', give);
+  return tabletopPrice(own ? 'You give' : 'Proposer gives', give, own ? 'You get' : 'Proposer gets', get);
+}
+
+function tabletopMarketView(offer) {
+  const own = offer.from === state.seat;
+  const seller = offer.to[state.seat];
+  const owner = player(offer.from)?.name ?? 'Player';
+  const original = tabletopPriceFor(offer.give, offer.get, own, seller);
+  const replies = element('ul', 'tabletop-replies');
+  replies.setAttribute('aria-label', 'Seller replies');
+  for (const reply of offer.replies) {
+    const name = player(reply.seat)?.name ?? 'Player';
+    const choice = offer.choices.find(price => price.id === reply.id && price.seat === reply.seat);
+    const row = element('li', 'tabletop-reply');
+    row.dataset.kind = reply.kind;
+    const top = element('div', 'tabletop-reply-top');
+    const label = element('strong', '', reply.seat === state.seat ? 'You' : name);
+    label.style.setProperty('--seller', SEAT_COLORS[reply.seat]);
+    let status = { pending: 'Waiting', willing: 'Accepted original', counter: 'Counteroffer', declined: 'Declined' }[reply.kind];
+    if (reply.seat === state.seat && reply.kind === 'pending' && !offer.canRespond) status = 'Waiting for publication';
+    if (own && offer.ready && reply.id && !choice) status += canPay(reply.give) ? ' · Unavailable' : ' · You can’t pay';
+    top.append(label, element('span', 'offer-status', status));
+    row.append(top);
+    if (reply.id) row.append(tabletopPriceFor(reply.give, reply.get, own, reply.seat === state.seat));
+    if (choice) {
+      const selection = focusKey(button('Trade with ' + name, 'primary',
+        () => submitTabletop('confirm', { generation: offer.id, id: choice.id }), !!tabletopOperation),
+      'tabletop-choice-' + choice.id);
+      row.append(selection);
+    }
+    replies.append(row);
+  }
+  const actions = element('div', 'tabletop-actions');
+  if (!own && offer.canRespond) {
+    const data = { generation: offer.id };
+    actions.append(
+      focusKey(button('Accept original', 'primary', () => submitTabletop('accept', data),
+        !offer.affordable || !!tabletopOperation), 'tabletop-accept'),
+      focusKey(button('Decline', 'secondary', () => submitTabletop('reject', data), !!tabletopOperation), 'tabletop-decline'),
+      focusKey(button('Counteroffer', 'secondary', () => openDialog('trade', offer),
+        !sum(state.hand) || !!tabletopOperation), 'tabletop-counter'));
+  }
+  const status = own ? (offer.ready ? (offer.choices.length ? 'Choose a price to complete the trade.' : 'No price is payable.')
+    : 'Waiting for replies before you can choose.') : (offer.canRespond && !offer.affordable
+    ? 'You don’t have the cards to accept the original.' : '');
+  return group(element('h3', 'tabletop-original', own ? 'Original offer' : owner + '’s original offer'),
+    original, status && element('p', 'offer-status', status), replies, actions);
+}
+
+function tabletopBankTrade() {
+  const bank = state.bank;
+  const from = draft.bankFrom ?? -1;
+  const to = draft.bankTo ?? -1;
+  const funded = i => !!bank && state.hand[i] >= state.rates[i] && bank.some((n, j) => j !== i && n > 0);
+  const drawer = (label, pick, field, allowed, amount) => {
+    const section = element('fieldset', 'tabletop-bank-picker');
+    section.append(element('legend', '', label));
+    const cards = element('div', 'stock-counts');
+    RESOURCE.forEach((name, i) => {
+      const value = amount(i);
+      const card = focusKey(button('', 'bank-option', () => {
+        draft[field] = i;
+        if (field === 'bankFrom' && draft.bankTo === i) draft.bankTo = null;
+        renderTabletop();
+      }, !allowed(i) || !!tabletopOperation), 'tabletop-' + field + '-' + i);
+      card.setAttribute('aria-label', (field === 'bankFrom' ? 'Give ' : 'Get ') + value + ' ' + name);
+      card.setAttribute('aria-pressed', String(pick === i && allowed(i)));
+      card.append(tabletopResource(i, value));
+      if (field === 'bankTo' && bank) card.append(element('small', '', bank[i] + ' in bank'));
+      cards.append(card);
+    });
+    section.append(cards);
+    return section;
+  };
+  const canGet = i => from >= 0 && funded(from) && i !== from && bank[i] > 0;
+  const ready = to >= 0 && canGet(to);
+  const send = focusKey(button('Trade with bank', 'primary', () => {
+    const give = blanks(), get = blanks();
+    give[from] = state.rates[from];
+    get[to] = 1;
+    submitTabletop('bank', { give: give.join(','), get: get.join(',') });
+  }, !ready || !!tabletopOperation), 'tabletop-bank-send');
+  const status = !bank ? 'Waiting for bank totals.'
+    : !RESOURCE.some((_, i) => funded(i)) ? 'You have no available bank trade.' : '';
+  return group(drawer('You give', from, 'bankFrom', funded, i => state.rates[i]),
+    drawer('You get', to, 'bankTo', canGet, () => 1), status && element('p', 'offer-status', status), send);
+}
+
+function tabletopComposer(offer) {
+  if (draft.mode === 'bank') return tabletopBankTrade();
+  const counter = draft.mode === 'counter';
+  const give = tradePicker('You give', draft.give, state.hand.map((count, i) => draft.get[i] ? 0 : count), 'give');
+  const get = tradePicker('You get', draft.get, state.hand.map((_, i) => draft.give[i] ? 0 : 19), 'get');
+  const recipients = element('fieldset', 'partners');
+  recipients.append(element('legend', '', 'Send to'));
+  if (!counter) for (const p of state.players.filter(person => person.seat !== state.seat)) {
+    const label = element('label', 'partner');
+    label.style.setProperty('--recipient-color', SEAT_COLORS[p.seat]);
+    const input = focusKey(element('input'), 'tabletop-partner-' + p.seat);
+    input.type = 'checkbox';
+    input.checked = Boolean(draft.to & (1 << p.seat));
+    input.addEventListener('change', () => { draft.to ^= 1 << p.seat; renderTabletop(); });
+    label.append(input, document.createTextNode(p.name));
+    recipients.append(label);
+  }
+  const unchanged = counter && offer && draft.give.every((n, i) => n === offer.get[i] && draft.get[i] === offer.give[i]);
+  const ready = sum(draft.give) && sum(draft.get) && canPay(draft.give) && draft.to && !unchanged;
+  const send = focusKey(button(counter ? 'Send counteroffer' : 'Send offer', 'primary', () => {
+    const data = { give: draft.give.join(','), get: draft.get.join(',') };
+    if (counter) submitTabletop('counter', { ...data, generation: draft.generation });
+    else submitTabletop('offer', { ...data, to: draft.to });
+  }, !ready || !!tabletopOperation), 'tabletop-send');
+  return group(give, get, !counter && recipients, unchanged && element('p', 'offer-status', 'Use Accept original for these terms.'), send);
+}
+
+function renderTabletop(force = false) {
+  $('trades').hidden = true;
+  const panel = $('tabletop-market');
+  const offer = state.market;
+  const composing = dialog === 'trade';
+  if (offer && offer.id !== hiddenOfferKey) followedMarket = offer;
+  const closed = !offer && state.lastMarket?.id === followedMarket?.id ? state.lastMarket : null;
+  const showing = offer ?? closed;
+  const outcome = closed && ({ settled: 'Trade completed.', cancelled: 'Offer withdrawn.',
+    no_partner: 'No seller accepted.' }[closed.outcome] || 'Offer closed.');
+  const working = tabletopOperation ? tabletopOperation.sent ? 'Waiting for the table to update…' : 'Sending…' : '';
+  panel.hidden = !composing && (!showing || showing.id === hiddenOfferKey);
+  setText('tabletop-announcement', working || (!panel.hidden && (outcome || (offer?.canRespond
+    ? (player(offer.from)?.name ?? 'Player') + ' offers a trade.'
+    : ownsTabletopMarket() && offer.ready ? 'You can review the replies.' : ''))) || '');
+  renderHand();
+  $('build').querySelector('[data-focus="trade"]')?.setAttribute('aria-expanded', String(!panel.hidden));
+  if (panel.hidden || force) memo.delete('tabletop-market');
+  if (panel.hidden) return;
+  rebuild('tabletop-market', [offer, closed, composing && draft, state.hand, state.bank, state.rates,
+    state.phase, state.players, tabletopOperation], () => {
+    const heading = element('div', 'trade-heading');
+    const title = focusKey(element('h2', '', composing && draft.mode === 'counter' ? 'Counteroffer' : 'Trade'), 'tabletop-title');
+    title.tabIndex = -1;
+    const controls = element('div', 'tabletop-actions');
+    if (!composing && ownsTabletopMarket()) controls.append(focusKey(button('Withdraw offer', 'secondary',
+      () => submitTabletop('withdraw', { generation: offer.id }), !!tabletopOperation), 'tabletop-withdraw'));
+    controls.append(focusKey(button('Close', 'inline-close', dismissTabletop), 'tabletop-close'));
+    heading.append(title, controls);
+    const status = element('p', 'offer-status tabletop-status');
+    status.textContent = working;
+    if (composing) {
+      const modes = element('div', 'tabletop-modes');
+      if (draft.mode !== 'counter') for (const [mode, label] of [['offer', 'Player offer'], ['bank', 'Bank trade']]) {
+        const tab = focusKey(button(label, 'secondary', () => { draft.mode = mode; renderTabletop(); },
+          !!tabletopOperation), 'tabletop-tab-' + mode);
+        tab.setAttribute('aria-pressed', String(draft.mode === mode));
+        modes.append(tab);
+      }
+      return group(heading, modes, tabletopComposer(offer), status);
+    }
+    if (offer) return group(heading, tabletopMarketView(offer), status);
+    status.textContent = outcome;
+    const again = state.phase === 'play' && focusKey(button('New offer', 'primary',
+      () => openDialog('trade')), 'tabletop-new');
+    return group(heading, status, again);
+  });
+}
+
 function renderOffers(force = false) {
+  if (state.tabletop) return renderTabletop(force);
+  $('tabletop-market').hidden = true;
   const box = $('trades');
   const composing = dialog === 'trade';
   const showingOffers = state.offers.length > 0 && offerKey() !== hiddenOfferKey;
@@ -659,12 +970,17 @@ function openDialog(type, offer, moveFocus = true) {
     draft.to = offer ? 1 << offer.from : state.players.filter(p => p.seat !== state.seat)
       .reduce((mask, p) => mask | (1 << p.seat), 0);
     draft.canBank = state?.phase === 'play';
+    if (state.tabletop) {
+      draft.mode = offer ? 'counter' : 'offer';
+      draft.generation = offer?.id;
+    }
   } else if (type === 'discard' || type === 'plenty') {
     draft.counts = blanks();
   }
   if (type === 'trade') {
     renderOffers(true);
-    if (moveFocus) $('trades').querySelector('button')?.focus({ preventScroll: true });
+    if (moveFocus && state.tabletop) $('tabletop-market').querySelector('h2')?.focus();
+    else if (moveFocus) $('trades').querySelector('button')?.focus({ preventScroll: true });
     return;
   }
   renderDialog();
@@ -696,7 +1012,11 @@ function renderDialog(restoreFocus) {
         button('Leave game', 'primary', async () => { if (await act('leave')) closeDialog(); }));
       break;
   }
-  if (focus) [...content.querySelectorAll('[data-focus]')].find(node => node.dataset.focus === focus)?.focus();
+  if (focus) {
+    const target = [...content.querySelectorAll('[data-focus]')].find(node => node.dataset.focus === focus);
+    if (target && !target.disabled) target.focus();
+    else if (state.tabletop && dialog === 'plenty') content.querySelector('[data-focus="plenty-submit"]:not(:disabled)')?.focus();
+  }
 }
 
 function tradeDialog(heading, hide) {
@@ -745,12 +1065,13 @@ function tradePicker(title, counts, limits, key) {
   const row = element('fieldset', 'trade-picker');
   row.append(element('legend', '', title));
   const cards = element('div', 'trade-cards');
+  const locked = state.tabletop && !!tabletopOperation;
   for (const [index, label] of RESOURCE.entries()) {
     const item = element('div', 'trade-card-control');
     const select = focusKey(button('', 'trade-card-pick', () => {
       counts[index]++;
       renderOffers(true);
-    }, counts[index] >= limits[index]), key + '-' + index);
+    }, locked || counts[index] >= limits[index]), key + '-' + index);
     select.setAttribute('aria-label', 'Add ' + label + ' · ' + title);
     select.append(resource(index, counts[index], true));
     item.append(select);
@@ -758,7 +1079,7 @@ function tradePicker(title, counts, limits, key) {
       const remove = focusKey(button('−', 'trade-less', () => {
         counts[index]--;
         renderOffers(true);
-      }), key + '-less-' + index);
+      }, locked), key + '-less-' + index);
       remove.setAttribute('aria-label', 'Remove ' + label + ' · ' + title);
       item.append(remove);
     }
@@ -772,15 +1093,17 @@ function picker(title, counts, limits, prefix, totalLimit = Infinity) {
   const field = element('fieldset', 'card-picker');
   field.append(element('legend', '', title));
   const grid = element('div', 'picker-grid');
+  const locked = prefix === 'plenty' && state.tabletop && !!tabletopOperation;
   for (const [index, label] of RESOURCE.entries()) {
     const item = element('div', 'picker-item');
     const card = resource(index, counts[index], true);
-    const remove = focusKey(button('−', 'step', () => { counts[index]--; renderDialog(true); }, !counts[index]), prefix + '-less-' + index);
+    const remove = focusKey(button('−', 'step', () => { counts[index]--; renderDialog(true); }, locked || !counts[index]), prefix + '-less-' + index);
     const add = focusKey(button('+', 'step', () => { counts[index]++; renderDialog(true); },
-      counts[index] >= limits[index] || sum(counts) >= totalLimit), prefix + '-more-' + index);
+      locked || counts[index] >= limits[index] || sum(counts) >= totalLimit), prefix + '-more-' + index);
     remove.setAttribute('aria-label', 'Remove ' + label + ' · ' + title);
     add.setAttribute('aria-label', 'Add ' + label + ' · ' + title);
     item.append(card, group(remove, add));
+    if (prefix === 'plenty' && state.tabletop && state.bank) item.append(element('small', '', limits[index] + ' in bank'));
     grid.append(item);
   }
   field.append(grid);
@@ -789,13 +1112,18 @@ function picker(title, counts, limits, prefix, totalLimit = Infinity) {
 
 function resourceDialog(type) {
   const discarding = type === 'discard';
-  const count = discarding ? state.discard : 2;
-  const limits = discarding ? state.hand : RESOURCE.map(() => 2);
+  const finite = !discarding && state.tabletop;
+  const count = discarding ? state.discard : finite ? state.plentyCount : 2;
+  const limits = discarding ? state.hand : finite ? state.bank ?? blanks() : RESOURCE.map(() => 2);
   const field = picker(discarding ? 'Cards to discard' : 'Cards to receive', draft.counts, limits, type, count);
-  const submit = button(discarding ? 'Discard cards' : 'Take resources', 'primary', async () => {
-    if (await act(type, { [discarding ? 'give' : 'get']: draft.counts.join(',') })) closeDialog();
-  }, sum(draft.counts) !== count);
-  return group(field, element('p', 'dialog-hint', sum(draft.counts) + ' of ' + count + ' selected'), submit);
+  const submit = focusKey(button(discarding ? 'Discard cards' : 'Take resources', 'primary', async () => {
+    const data = { [discarding ? 'give' : 'get']: draft.counts.join(',') };
+    if (finite) return submitTabletop(type, data);
+    if (await act(type, data)) closeDialog();
+  }, !count || sum(draft.counts) !== count || (finite && !!tabletopOperation)), type + '-submit');
+  const progress = finite && tabletopOperation ? 'Waiting for the table to update…'
+    : sum(draft.counts) + ' of ' + count + ' selected';
+  return group(field, element('p', 'dialog-hint', progress), submit);
 }
 
 function monopolyDialog() {
@@ -818,7 +1146,7 @@ function developmentDialog() {
       element('span', '', String(card.total)));
     if (DEV_NAMES[card.type]) row.append(button('Play', 'secondary', async () => {
       if (await act('card', { type: card.type })) closeDialog();
-    }, !card.play));
+    }, !card.play || ownsTabletopMarket()));
     list.append(row);
   }
   return group(list, element('p', 'dialog-hint', 'Most development cards can be played from your next turn. Victory Point cards score automatically.'));
@@ -871,6 +1199,7 @@ $('chat-form').addEventListener('submit', async event => {
 document.addEventListener('keydown', event => {
   if (!state || event.key !== 'Escape' || $('sheet').open || event.target.matches('input, textarea')) return;
   if (dialog === 'trade') closeDialog();
+  else if (state.tabletop && !$('tabletop-market').hidden && $('tabletop-market').contains(event.target)) dismissTabletop();
   else if (placement) { placement = null; render(); }
 });
 $('player-name').value = localStorage.getItem('jsettlersName') || 'Player';
@@ -883,7 +1212,7 @@ if (linkCode) {
 request('/api/info', undefined, null).then(info => {
   preview = new Island(info.board);
   preview.paint($('preview'));
-  setText('bot-label', info.bots);
+  setText('bot-label', info.bots + (info.tabletop ? ' · Tabletop rules' : ''));
   $('bot-label').hidden = false;
   if (state) renderBoard();
 }).catch(() => { setText('entry-error', 'Start the JSettlers server to play.'); });

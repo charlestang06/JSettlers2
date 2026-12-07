@@ -1044,6 +1044,14 @@ public class SOCGameOptionSet
         }
     }
 
+    /** Fix the local tabletop configuration to four seats with domestic trading. */
+    public void applyTabletopPracticeOptions()
+    {
+        for (String incompatible : new String[] {"NT", "PLB", "PLP", "SBL", "SC"})
+            remove(incompatible);
+        setIntOption("PL", 4, false, get("PL") == null ? getAllKnownOptions() : null);
+    }
+
     /**
      * What is this integer game option's current value?
      *<P>

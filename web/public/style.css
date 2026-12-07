@@ -771,3 +771,118 @@ body:has(#game:not([hidden])) .quiet { padding-block: 5px; }
 .primary, .secondary, .quiet, .stage, .turn-strip, .dock, .table, .activity, .player, .avatar,
 .resource-card, .development-card, .build-action, .trade-notices, .lobby-card, .last-roll { border-radius: 6px; }
 .turn-prompt span, .player-name small { color: var(--muted); }
+
+.tabletop-market, .tabletop-bank {
+  color: var(--ink);
+  background: #e8dcc7;
+  border: 1px solid #606c3860;
+  border-radius: 16px;
+}
+.tabletop-market {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  max-height: min(38svh, 340px);
+  margin-top: 4px;
+  padding: 10px;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+.tabletop-market > .primary { justify-self: start; }
+.tabletop-market h2, .tabletop-bank h2 { font-size: .9rem; }
+.tabletop-market h2:focus { outline: none; }
+.tabletop-bank { margin-top: 6px; padding: 7px; }
+.tabletop-bank h2 { margin-bottom: 6px; }
+.stock-counts { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+.tabletop-resource {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 5px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--resource) 12%, #e8dcc7);
+  border-bottom: 2px solid var(--resource);
+  color: var(--ink);
+  font-size: .72rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.stock-counts .tabletop-resource { justify-content: center; flex-direction: column; gap: 0; padding-inline: 1px; }
+.stock-counts .tabletop-resource span { font-size: clamp(.58rem, 1.25vw, .67rem); }
+.tabletop-resource strong { font-size: .92rem; }
+.tabletop-resource.out-of-stock { background: transparent; border-bottom-color: #606c3860; color: #4d5a61; }
+.tabletop-original { margin: 0; font-size: .84rem; overflow-wrap: anywhere; }
+.tabletop-price { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; margin: 0; }
+.tabletop-price-leg { padding: 3px 6px 4px; border-radius: 6px; background: #d4b89544; }
+.tabletop-price dt, .tabletop-bank-picker legend { font-size: .69rem; font-weight: 800; }
+.tabletop-basket { display: flex; flex-wrap: wrap; gap: 3px; margin: 3px 0 0; }
+.tabletop-market .offer-status { margin: 0; color: #4d5a61; font-size: .75rem; }
+.tabletop-status:empty, .tabletop-actions:empty, .tabletop-modes:empty { display: none; }
+.tabletop-replies {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tabletop-reply {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  padding: 5px;
+  border: 1px solid #606c384f;
+  border-radius: 8px;
+}
+.tabletop-reply[data-kind="counter"] { border-color: #606c38; }
+.tabletop-reply-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 6px; }
+.tabletop-reply-top strong {
+  border-inline-start: 3px solid var(--seller);
+  padding-inline-start: 5px;
+  font-size: .8rem;
+  overflow-wrap: anywhere;
+}
+.tabletop-reply button { justify-self: start; }
+.tabletop-actions, .tabletop-modes { display: flex; flex-wrap: wrap; gap: 5px; }
+.tabletop-modes [aria-pressed="true"] { background: #b9be93; border-color: #606c38; }
+.tabletop-market .trade-picker, .tabletop-market .partners, .tabletop-bank-picker {
+  min-width: 0;
+  margin: 0;
+  padding: 4px 0 0;
+  border: 0;
+  border-top: 1px solid #606c3860;
+}
+.tabletop-market .bank-option { min-height: 42px; padding: 2px; }
+.tabletop-market .trade-card-pick .resource-card { min-height: 42px; }
+.tabletop-market .trade-less { position: static; display: block; width: 100%; min-height: 25px; }
+.tabletop-market .trade-heading .inline-close { min-height: 30px; }
+
+@media (max-width: 670px) {
+  .tabletop-market { max-height: none; overflow: visible; scrollbar-gutter: auto; }
+  .tabletop-market button { min-height: 42px; }
+  .tabletop-market .trade-heading .inline-close, .tabletop-market .trade-less { min-height: 36px; }
+  .tabletop-actions .primary, .tabletop-actions .secondary { font-size: .8rem; padding-inline: 10px; }
+}
+@media (max-width: 460px) {
+  .header:has(#tabletop-label:not([hidden])) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 3px 8px;
+    padding-block: 6px;
+  }
+  .header:has(#tabletop-label:not([hidden])) .game-meta { justify-content: end; }
+  .header:has(#tabletop-label:not([hidden])) .header-actions { grid-column: 1 / -1; justify-self: end; }
+}
+@media (max-width: 360px) {
+  body:has(#tabletop-label:not([hidden])) .avatar { grid-row: 1; }
+  body:has(#tabletop-label:not([hidden])) .player-stats {
+    grid-column: 1 / -1;
+    justify-content: space-between;
+    gap: 3px;
+  }
+  body:has(#tabletop-label:not([hidden])) .development-card span { font-size: .61rem; }
+}

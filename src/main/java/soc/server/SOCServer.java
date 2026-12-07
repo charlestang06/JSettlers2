@@ -3131,7 +3131,8 @@ public class SOCServer extends Server
 
             if (isBotsOnly)
                 newGame.isBotsOnly = true;
-            else if ((strSocketName != null) && (strSocketName.equals(PRACTICE_STRINGPORT)))
+            if ((! isBotsOnly || Boolean.getBoolean("jsettlers.tabletopPractice"))
+                && PRACTICE_STRINGPORT.equals(strSocketName))
                 newGame.isPractice = true;  // flag if practice game (set since 1.1.09)
 
             if (c != null)

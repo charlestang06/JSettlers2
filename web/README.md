@@ -27,6 +27,14 @@ its seat while the server is running.
 
 ## Bots and trades
 
+With Python 3.9 or newer and Git installed, run `./play.sh --tabletop` to
+host a four-seat table using the patched referee.
+The bank has 19 cards of each resource and the browser displays its remaining
+stock. Invited sellers can accept, decline, or name a counteroffer. The turn
+owner chooses which price to pay after replies arrive and can withdraw an open
+offer. The referee allows another proposal on the same turn after settlement or
+withdrawal. Friends can join a tabletop room through its invite link.
+
 The Java gateway connects each browser seat to JSettlers’ standard practice
 transport. JSettlers owns the board, cards, turns, legal moves, and trades.
 To load a third-party `SOCRobotClient`, give the JVM its classpath and JSettlers’
@@ -38,7 +46,7 @@ JSETTLERS_BOTS=3,example.MyBotClient \
 ./play.sh
 ```
 
-An offer from a browser player is sent as a regular JSettlers offer. An
+In standard mode an offer from a browser player is sent as a regular JSettlers offer. An
 acceptance registers a response; the proposer picks whom to confirm. JSettlers
 rechecks the trade under its game rules and sends the normal completed-trade
 message when the cards move. Offers made by native bots use JSettlers’ usual
@@ -54,6 +62,17 @@ python3 test/smoke.py http://127.0.0.1:8765
 
 It opens a temporary four-player room and exercises opening placements, hand
 visibility, legal edge geometry, and trade confirmation through the live server.
+
+With Chrome and the Python Playwright package installed, start the server with
+`--tabletop` and exercise the trade tray from four independent browser seats.
+
+```sh
+python3 test/tabletop_browser.py http://127.0.0.1:8765
+```
+
+The test plays the opening and checks that accepting, countering, withdrawing
+and paying the chosen price produce the expected hands. It also checks how the
+controls handle depleted bank stock using a fixed client state.
 
 The visual reference was [Colonist’s gameplay and trade flow](https://blog.colonist.io/improving-the-colonist-trade-system/).
 The island art, pieces, and controls are drawn by this client.

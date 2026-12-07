@@ -26,6 +26,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import soc.game.SOCBoard4p;
 import soc.server.SOCServer;
+import soc.util.SOCGameList;
 
 /** Small HTTP adapter around a stock JSettlers practice server and its ordinary Java clients. */
 public final class WebServer {
@@ -41,12 +42,21 @@ public final class WebServer {
     private final TradeConfirmation trades;
     private final Path assets;
     private final String tableInfo;
+    private final boolean tabletop = Boolean.getBoolean("jsettlers.tabletopPractice");
 
     private WebServer(Path assets, Properties settings, String tableInfo) throws ReflectiveOperationException {
         this.assets = assets;
         this.tableInfo = tableInfo;
         String factory = System.getProperty("jsettlers.web.server");
-        if (factory == null || factory.isBlank()) {
+        if (tabletop) {
+            // The tabletop referee collects replies and settles the buyer's chosen price.
+            // Native observers must be attached to that same server before the first move.
+            gameServer = factory == null || factory.isBlank()
+                    ? new SOCServer(SOCKET, settings)
+                    : SOCServer.class.cast(Class.forName(factory).getMethod("practice", Properties.class)
+                            .invoke(null, settings));
+            trades = null;
+        } else if (factory == null || factory.isBlank()) {
             TradeConfirmation.Server server = new TradeConfirmation.Server(SOCKET, settings);
             gameServer = server;
             trades = server.confirmations();
@@ -64,8 +74,9 @@ public final class WebServer {
         Path assets = Path.of(System.getProperty("jsettlers.web.assets", "web/public")).toAbsolutePath();
         if (!Files.isRegularFile(assets.resolve("index.html")))
             throw new IllegalArgumentException("Web assets not found at " + assets);
-        String bind = System.getProperty("jsettlers.web.bind", "127.0.0.1");
-        int port = Integer.getInteger("jsettlers.web.port", 8765);
+        boolean smoke = args.length == 1 && "--smoke".equals(args[0]);
+        String bind = smoke ? "127.0.0.1" : System.getProperty("jsettlers.web.bind", "127.0.0.1");
+        int port = smoke ? 0 : Integer.getInteger("jsettlers.web.port", 8765);
         HttpServer http = HttpServer.create(new InetSocketAddress(bind, port), 16);
         Properties settings = new Properties();
         String bots = System.getProperty(SOCServer.PROP_JSETTLERS_BOTS_START3P, "");
@@ -81,6 +92,26 @@ public final class WebServer {
         String address = bind.equals("0.0.0.0") ? "127.0.0.1" : bind;
         URI url = new URI("http", null, address, http.getAddress().getPort(), "/", null, null);
         System.out.println("JSettlers Web is ready at " + url);
+        if (smoke) {
+            try {
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+                while (app.gameServer.getRobotCount() < 3 && System.nanoTime() < deadline)
+                    Thread.sleep(25);
+                check(app.gameServer.getRobotCount() == 3, "Expected three connected Practice opponents.");
+                try (java.io.InputStream info = url.resolve("/api/info").toURL().openStream()) {
+                    String lobby = new String(info.readAllBytes(), StandardCharsets.UTF_8);
+                    check(lobby.contains("\"bots\":" + Json.encode(app.tableInfo))
+                            && lobby.contains("\"tabletop\":" + app.tabletop),
+                            "The browser lobby did not report the configured opponents and rules.");
+                }
+                System.out.println("Browser lobby ready with three opponents: " + app.tableInfo);
+            } catch (Exception error) {
+                error.printStackTrace();
+                System.exit(1);
+            }
+            app.gameServer.stopServer();
+            System.exit(0);
+        }
         if (Boolean.getBoolean("jsettlers.web.open") && Desktop.isDesktopSupported()) {
             try {
                 Desktop.getDesktop().browse(url);
@@ -114,7 +145,7 @@ public final class WebServer {
             boolean post = http.getRequestMethod().equals("POST");
             try {
                 if (get && path.equals("/api/info")) {
-                    send(http, 200, object("bots", tableInfo, "board", Preview.GEOMETRY));
+                    send(http, 200, object("bots", tableInfo, "tabletop", tabletop, "board", Preview.GEOMETRY));
                 } else if (post && path.equals("/api/room")) {
                     if (!"JSettlers Web".equals(http.getRequestHeaders().getFirst("X-JSettlers-Client"))) {
                         send(http, 403, object("error", "Open this page to start a game."));
@@ -173,7 +204,8 @@ public final class WebServer {
             String code;
             do {
                 code = String.format(Locale.ROOT, "%06X", RANDOM.nextInt(0x1000000));
-            } while (rooms.containsKey(code) || gameServer.getGame(code) != null);
+            } while (SOCGameList.REGEX_ALL_DIGITS_OR_PUNCT.matcher(code).matches()
+                    || rooms.containsKey(code) || gameServer.getGame(code) != null);
             room = new Room(code, mode.equals("practice"));
         }
         int index = 0;
@@ -182,7 +214,7 @@ public final class WebServer {
         WebSeat client = new WebSeat(SOCKET, room.code, name, trades);
         try {
             client.enter(index);
-            trades.register(room.code, name);
+            if (trades != null) trades.register(room.code, name);
             byte[] secret = new byte[24];
             RANDOM.nextBytes(secret);
             String token = Base64.getUrlEncoder().withoutPadding().encodeToString(secret);
@@ -240,7 +272,7 @@ public final class WebServer {
         Room room = session.room;
         room.members.remove(session.index);
         session.client.close();
-        trades.unregister(room.code, session.client.getNickname());
+        if (trades != null) trades.unregister(room.code, session.client.getNickname());
         if (room.members.isEmpty()) {
             rooms.remove(room.code);
             gameServer.inQueue.post(() -> {

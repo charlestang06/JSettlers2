@@ -2365,11 +2365,17 @@ public class SOCRobotNegotiator
         /// figure out which resources we don't have enough of
         ///
         int getRsrcIdx = neededRsrcCount - 1;
-
-        while (ourResources.getAmount(neededRsrc[getRsrcIdx]) >= targetResources.getAmount(neededRsrc[getRsrcIdx]))
+        final int[] tabletopStock = game.getTabletopBankSnapshot();
+        while (getRsrcIdx >= 0)
         {
-            getRsrcIdx--;
+            final int type = neededRsrc[getRsrcIdx];
+            if ((ourResources.getAmount(type) < targetResources.getAmount(type))
+                && ((tabletopStock == null) || (tabletopStock[type - SOCResourceConstants.CLAY] > 0)))
+                break;
+            --getRsrcIdx;
         }
+        if (getRsrcIdx < 0)
+            return null;
 
         int giveRsrcIdx = 0;
 

@@ -1953,6 +1953,13 @@ public class SOCDisplaylessPlayerClient implements Runnable
         if (ga == null)
             return;
 
+        final int[] stock = mes.getTabletopBankSnapshot();
+        if (stock != null)
+        {
+            ga.setTabletopBankSnapshot(stock);
+            return;
+        }
+
         final int[] etypes = mes.getElementTypes(), values = mes.getValues();
         for (int i = 0; i < etypes.length; ++i)
             handleGAMEELEMENT(ga, GEType.valueOf(etypes[i]), values[i]);
@@ -2002,8 +2009,13 @@ public class SOCDisplaylessPlayerClient implements Runnable
             ga.setSpecialBuildingPlayerNumberAfter(value);
             break;
 
+        case TABLETOP_BANK_CLAY:
+        case TABLETOP_BANK_ORE:
+        case TABLETOP_BANK_SHEEP:
+        case TABLETOP_BANK_WHEAT:
+        case TABLETOP_BANK_WOOD:
         case UNKNOWN_TYPE:
-            ;  // no action needed, UNKNOWN_TYPE is mentioned only to avoid compiler warning
+            break;  // Stock uses the complete snapshot, never individual fields.
         }
     }
 

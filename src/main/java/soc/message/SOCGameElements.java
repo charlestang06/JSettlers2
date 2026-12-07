@@ -134,7 +134,11 @@ public class SOCGameElements extends SOCMessageTemplateMi
          * 
          * @since 2.3.00
          */
-        SPECIAL_BUILDING_AFTER_PLAYER(7);
+        SPECIAL_BUILDING_AFTER_PLAYER(7),
+
+        /** Public finite bank, transmitted together as one complete tabletop Practice snapshot. */
+        TABLETOP_BANK_CLAY(81), TABLETOP_BANK_ORE(82), TABLETOP_BANK_SHEEP(83),
+        TABLETOP_BANK_WHEAT(84), TABLETOP_BANK_WOOD(85);
 
         private int value;
 
@@ -185,6 +189,29 @@ public class SOCGameElements extends SOCMessageTemplateMi
 
             return iv;
         }
+    }
+
+    private static final GEType[] TABLETOP_BANK_TYPES =
+    {
+        GEType.TABLETOP_BANK_CLAY, GEType.TABLETOP_BANK_ORE, GEType.TABLETOP_BANK_SHEEP,
+        GEType.TABLETOP_BANK_WHEAT, GEType.TABLETOP_BANK_WOOD
+    };
+
+    /** Send only the five public resource counts, in the model's resource order. */
+    public static SOCGameElements tabletopBank(final String game, final int[] stock)
+    {
+        return new SOCGameElements(game, TABLETOP_BANK_TYPES, stock.clone());
+    }
+
+    /** Returns one canonical complete typed snapshot, or null for other game-element messages. */
+    public int[] getTabletopBankSnapshot()
+    {
+        if (elementTypes.length != TABLETOP_BANK_TYPES.length)
+            return null;
+        for (int i = 0; i < elementTypes.length; ++i)
+            if (elementTypes[i] != TABLETOP_BANK_TYPES[i].getValue())
+                return null;
+        return values.clone();
     }
 
     // End of element type list.
