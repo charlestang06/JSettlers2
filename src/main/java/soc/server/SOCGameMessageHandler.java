@@ -1473,6 +1473,9 @@ public class SOCGameMessageHandler
             if (market == null)
             {
                 tabletopRejected(game, connection, "That tabletop offer is invalid or a previous offer is open.");
+                if (owner.isRobot() && connection.getVersion() >= SOCRejectOffer.VERSION_FOR_REPLY_REASONS)
+                    srv.messageToPlayer(connection, game.getName(), owner.getPlayerNumber(), new SOCRejectOffer(
+                        game.getName(), owner.getPlayerNumber(), SOCRejectOffer.REASON_CANNOT_MAKE_OFFER));
                 return;
             }
             srv.messageToGame(game.getName(), true, market.update());
